@@ -210,6 +210,20 @@ def test_synthesize_with_sample_carries_the_samples_array(mock_post):
 
 
 @patch("proxyml.client.post")
+def test_synthesize_with_sample_sends_perturbation_scale_only_when_given(mock_post):
+    mock_post.return_value = _syn()
+    synthesize_data(3, sample=SAMPLE, schema_name="s")
+    assert "perturbation_scale" not in mock_post.call_args.kwargs["payload"]
+    synthesize_data(3, sample=SAMPLE, schema_name="s", perturbation_scale=0.5)
+    assert mock_post.call_args.kwargs["payload"]["perturbation_scale"] == 0.5
+
+
+def test_synthesize_perturbation_scale_without_sample_is_an_error():
+    with pytest.raises(ValueError, match="perturbation_scale"):
+        synthesize_data(3, schema_name="s", perturbation_scale=0.5)
+
+
+@patch("proxyml.client.post")
 def test_synthesize_global_fills_arrays_from_local_source_only(mock_post):
     mock_post.return_value = _syn()
     src = _df(VEC[:60])

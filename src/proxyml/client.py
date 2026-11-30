@@ -340,6 +340,7 @@ def synthesize_data(
     *,
     schema_name: str,
     array_source: pd.DataFrame | None = None,
+    perturbation_scale: float | None = None,
 ) -> Any:
     """
     Synthesizes data based on a data schema.
@@ -356,13 +357,23 @@ def synthesize_data(
             (never uploaded). The link between the array and the other features is lost.
             Without it the array columns are None. With ``sample``, every row carries
             the sample's own array value.
+        perturbation_scale (float): only used with ``sample``. How far the local perturbations
+            around the sample wander, as a fraction of each feature's standard deviation
+            (0 < value <= 1). Left unset, the server's default (0.1) applies. If your model is
+            very confident near the sample, every neighbour may get the same prediction and a
+            surrogate trained on them has nothing to learn from: try 0.3 to 1.0.
     Returns:
         JSON object representing the synthesized data if as_df=False, a pandas DataFrame if as_df=True, or None if an error occurred.
     """
+    if perturbation_scale is not None and sample is None:
+        raise ValueError("perturbation_scale only applies when `sample` is given.")
     if sample is None:
         r = post(endpoint='/synthesize/neighbors', payload={'n': num_points, 'schema_name': schema_name})
     else:
-        r = post(endpoint='/synthesize/blended', payload={'n': num_points, 'instance': _strip_arrays(sample), 'schema_name': schema_name})
+        payload = {'n': num_points, 'instance': _strip_arrays(sample), 'schema_name': schema_name}
+        if perturbation_scale is not None:
+            payload['perturbation_scale'] = perturbation_scale
+        r = post(endpoint='/synthesize/blended', payload=payload)
     if r.status_code == 200:
         payload = r.json()
         names, types = payload['feature_names'], payload['feature_types']

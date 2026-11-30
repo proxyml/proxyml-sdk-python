@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `synthesize_data(sample=..., perturbation_scale=...)`: widen (or narrow) the local perturbations around the sample. Previously fixed at the server default (0.1), which can give a surrogate a single-class neighbourhood when the model is confident near the sample.
+
 ## [0.14.1] - 2026-11-30
 
 ### Changed

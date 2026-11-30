@@ -69,6 +69,7 @@ vectors themselves.
   or later of `proxyml`, `proxyml-core` and the server.
 - The local challenger ignores array columns (`train_challenger` warns and trains on the other features; a schema with only array features raises `ValueError`).
 
-Why this shape: see `proxyml-core/docs/array-features-spec.md`, which records what we
-tried for a fuller solution (modelling the array inside the surrogate) and why it was
-not good enough yet.
+Why this shape: modelling the array inside the surrogate would need samples that look
+like real embeddings, and nothing we could build from summaries alone produced them.
+Generating them from your rows would mean your raw data leaves your machine, so for now
+arrays stay immutable and summary-only.

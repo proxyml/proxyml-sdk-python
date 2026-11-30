@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-11-30
+
 ### Changed
 - `train_challenger` / `train_auto_challenger` now warn when the schema has array features (they are left out of the challenger) and raise `ValueError` if there is nothing else to train on, instead of dropping them silently.
 

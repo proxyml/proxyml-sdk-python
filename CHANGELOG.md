@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-28
+
+### Fixed
+- Local challenger training no longer raises `FutureWarning`s on scikit-learn 1.10. Requires `proxyml-core>=0.4.1`, so the `local` extra now needs Python 3.11+ (the base install is unaffected).
+
 ## [0.15.1] - 2026-12-28
 
 ### Fixed

@@ -22,7 +22,7 @@ from typing import Any, Callable, Literal
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
-from sklearn.linear_model import LogisticRegressionCV, RidgeCV
+from sklearn.linear_model import RidgeCV
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 
@@ -31,6 +31,7 @@ from proxyml_core.export import SurrogateExport
 from proxyml_core.fingerprint import FINGERPRINT_MISMATCH_MESSAGE, check_fingerprints
 from proxyml_core.modeling.estimators import (
     binarize_if_probabilities,
+    build_logistic_cv,
     extract_hyperparameters,
     get_default_classifier,
     get_default_regressor,
@@ -57,7 +58,7 @@ class Rung:
 
 
 def _simple_classifier() -> BaseEstimator:
-    return LogisticRegressionCV(
+    return build_logistic_cv(
         Cs=np.logspace(-2, 0, 10),
         l1_ratios=(0,),
         solver="lbfgs",
@@ -66,7 +67,6 @@ def _simple_classifier() -> BaseEstimator:
         cv=5,
         n_jobs=-1,
         scoring="accuracy",
-        use_legacy_attributes=False,
     )
 
 
@@ -75,7 +75,7 @@ def _simple_regressor() -> BaseEstimator:
 
 
 def _flexible_classifier() -> BaseEstimator:
-    return LogisticRegressionCV(
+    return build_logistic_cv(
         Cs=np.logspace(-4, 4, 25),
         l1_ratios=(0,),
         solver="lbfgs",
@@ -84,7 +84,6 @@ def _flexible_classifier() -> BaseEstimator:
         cv=5,
         n_jobs=-1,
         scoring="accuracy",
-        use_legacy_attributes=False,
     )
 
 

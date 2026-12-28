@@ -213,33 +213,34 @@ def _frequencies(s: pd.Series) -> dict:
     return counts
 
 
-def _as_observed(s: pd.Series, name: str, nums: pd.Series | None, immutable: bool) -> Feature:
+def _as_observed(s: pd.Series, name: str, nums: pd.Series | None, immutable: bool, allowed: bool = False) -> Feature:
     if nums is not None:
         return _continuous_feature(nums, name=name, immutable=immutable)
     freq = _frequencies(s)
-    _check_categories(list(freq), len(s), name)
+    if not allowed:
+        _check_categories(list(freq), len(s), name)
     return CategoricalFeature(name=name, immutable=immutable, valid_categories=freq)
 
 
-def _summarize_like(base: Feature, s: pd.Series) -> Feature:
+def _summarize_like(base: Feature, s: pd.Series, allowed: bool = False) -> Feature:
     name, immutable = base.name, base.immutable
     if isinstance(base, ArrayFeature):
         if _is_array_column(s):
             return _array_feature(s, name=name)  # a different width shows up as a type_changed finding
         # not vectors any more: summarize as what it looks like, so the change is reported
-        return get_schema(s.to_frame(name=name)).features[0]
+        return get_schema(s.to_frame(name=name), allow_high_cardinality=[name] if allowed else None).features[0]
     nums = _as_numbers(s)
     if isinstance(base, ContinuousFeature):
         if nums is None:
-            return _as_observed(s, name, nums, immutable)
+            return _as_observed(s, name, nums, immutable, allowed)
         return _continuous_feature(nums.astype(float), name=name, immutable=immutable)
     if isinstance(base, CountFeature):
         if nums is None or not (nums % 1 == 0).all() or (nums < 0).any():
-            return _as_observed(s, name, nums, immutable)
+            return _as_observed(s, name, nums, immutable, allowed)
         return CountFeature(name=name, immutable=immutable, lambda_=float(nums.mean()), max=int(nums.max()))
     if isinstance(base, NumericOrdinalFeature):
         if nums is None or not (nums % 1 == 0).all():
-            return _as_observed(s, name, nums, immutable)
+            return _as_observed(s, name, nums, immutable, allowed)
         return NumericOrdinalFeature(
             name=name, immutable=immutable,
             categories=sorted({int(v) for v in nums}),
@@ -252,7 +253,8 @@ def _summarize_like(base: Feature, s: pd.Series) -> Feature:
         # Keep the baseline's category order and append values it has never seen,
         # so a new category is visible to the comparison.
         extra = [k for k in freq if str(k) not in known]
-        _check_categories(extra, len(s), name)
+        if not allowed:
+            _check_categories(extra, len(s), name)
         categories = [*base.categories, *extra]
         probabilities = [by_text.get(str(c), 0.0) for c in base.categories] + [freq[k] for k in extra]
         return CategoricalOrdinalFeature(name=name, immutable=immutable, categories=categories, probabilities=probabilities)
@@ -262,11 +264,14 @@ def _summarize_like(base: Feature, s: pd.Series) -> Feature:
         spelled = {str(k).lower(): k for k in getattr(base, "valid_categories", {})}
         freq = {spelled.get(str(k).lower(), k): v for k, v in freq.items()}
     known_keys = {str(k).lower() for k in getattr(base, "valid_categories", {})}
-    _check_categories([k for k in freq if str(k).lower() not in known_keys], len(s), name)
+    if not allowed:
+        _check_categories([k for k in freq if str(k).lower() not in known_keys], len(s), name)
     return CategoricalFeature(name=name, immutable=immutable, valid_categories=freq)
 
 
-def get_schema_like(df: pd.DataFrame, baseline: FeatureSchema) -> FeatureSchema:
+def get_schema_like(
+    df: pd.DataFrame, baseline: FeatureSchema, allow_high_cardinality: list[str] | None = None,
+) -> FeatureSchema:
     """
     Summarizes a DataFrame using the column types of an existing schema.
 
@@ -281,6 +286,7 @@ def get_schema_like(df: pd.DataFrame, baseline: FeatureSchema) -> FeatureSchema:
     Args:
         df (pandas DataFrame): data to characterize
         baseline (FeatureSchema): schema whose types to follow, e.g. from get_model_schema()
+        allow_high_cardinality (list): text columns whose new values may be uploaded however many there are.
     Returns:
         FeatureSchema (statistics only, never rows).
     """
@@ -291,7 +297,7 @@ def get_schema_like(df: pd.DataFrame, baseline: FeatureSchema) -> FeatureSchema:
         if col in known:
             if len(s) == 0:
                 continue
-            features.append(_summarize_like(known[col], s))
+            features.append(_summarize_like(known[col], s, col in (allow_high_cardinality or [])))
         else:
-            features.extend(get_schema(df[[col]]).features)
+            features.extend(get_schema(df[[col]], allow_high_cardinality=allow_high_cardinality).features)
     return FeatureSchema(features=features)

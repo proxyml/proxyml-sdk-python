@@ -14,7 +14,7 @@ from proxyml import get_schema, put_schema, synthesize_data, ...
 
 ## Schema
 
-### `get_schema(df, immutable_cols=None)`
+### `get_schema(df, immutable_cols=None, allow_high_cardinality=None)`
 
 Infer a ProxyML schema from a pandas DataFrame.
 
@@ -24,6 +24,7 @@ Infer a ProxyML schema from a pandas DataFrame.
 |---|---|---|
 | `df` | `pd.DataFrame` | Source data. Column dtypes determine feature types. |
 | `immutable_cols` | `list[str] \| None` | Columns excluded from counterfactual search. |
+| `allow_high_cardinality` | `list[str] \| None` | Text columns whose values may be uploaded although there are many of them. Without it, a column with over 100 distinct values, or mostly unique ones, raises `ValueError`, because category names are part of the schema. `get_schema_like`, `check_data_drift`, `train_auto_surrogate` and `train_auto_challenger` take it too. |
 
 **Returns** [`proxyml_core.schema.FeatureSchema`](https://github.com/proxyml/proxyml-core) — a typed schema. Its `.features` list holds `Feature` subclasses (`ContinuousFeature`, `CategoricalFeature`, `CategoricalOrdinalFeature`, `NumericOrdinalFeature`, `CountFeature`), suitable for passing to `put_schema`.
 
@@ -111,7 +112,7 @@ Generate synthetic data points using a previously uploaded schema.
 | Name | Type | Description |
 |---|---|---|
 | `num_points` | `int` | Number of data points to generate. Default `100`. |
-| `sample` | `list \| None` | If provided, generates neighbors blended around this instance. If `None`, samples from the global distribution. |
+| `sample` | `list \| None` | If provided, generates neighbors blended around this instance, on your machine: the instance is not sent. Its neighbours are close copies of it, so training on them uploads rows like it. If `None`, samples from the global distribution. |
 | `as_df` | `bool` | If `True` (default), returns a typed `pd.DataFrame`. If `False`, returns the raw API response dict. |
 | `schema_name` | `str` | Name of the schema to use (as passed to `put_schema`). Keyword-only, required. |
 
@@ -121,9 +122,13 @@ Generate synthetic data points using a previously uploaded schema.
 
 ## Surrogate Model
 
+`predict`, `predict_batch`, `explain_local`, `explain_local_batch`, `find_counterfactual` and `find_counterfactuals` run on your machine: the SDK downloads the model once and scores it locally, so the rows you pass are not sent, and they do not count toward your monthly API calls. Class labels that look like numbers (`"1"`) come back as numbers.
+
 ### `train_surrogate(samples, predictions, feature_names, task="auto", test_size=0.2, *, schema_name, name=None, comments=None)`
 
 Train a surrogate model on scored synthetic data.
+
+The rows you pass are uploaded as they are. Pass synthetic rows (from `synthesize_data`) to keep real data on your machine.
 
 **Parameters**
 

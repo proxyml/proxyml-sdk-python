@@ -1040,3 +1040,8 @@ def test_delete_drift_check(mock_delete):
     assert delete_drift_check("m1", "s1") is False
 
 
+
+
+def test_train_auto_surrogate_without_a_model_says_what_changed():
+    with pytest.raises(TypeError, match="takes your model"):
+        train_auto_surrogate(_labeled_df(), target_col="approved", schema_name="s")

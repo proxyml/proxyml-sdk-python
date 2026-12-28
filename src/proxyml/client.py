@@ -461,6 +461,8 @@ def train_surrogate(
     """
     Trains a surrogate model to predict a "black box" model's predictions.
 
+    The rows you pass are uploaded as they are: pass synthetic rows to keep real data local.
+
     Args:
         samples (list): list of samples that were provided to the black box for inference, e.g. the output from synthesize_data().
         predictions (list): the inferences on the samples, made by the black box model.
@@ -506,7 +508,7 @@ def _like_source(synthetic: pd.DataFrame, source: pd.DataFrame) -> pd.DataFrame:
             out[col] = pd.to_numeric(out[col]).round().astype(original)
         elif is_float_dtype(original):
             continue
-        elif original == object or isinstance(original, pd.CategoricalDtype):
+        elif original == object or isinstance(original, (pd.CategoricalDtype, pd.StringDtype)):
             values = list(source[col].dropna())
             if values and _is_array_value(values[0]):
                 continue
@@ -519,7 +521,7 @@ def _like_source(synthetic: pd.DataFrame, source: pd.DataFrame) -> pd.DataFrame:
 
 def train_auto_surrogate(
         data: str | Path | pd.DataFrame,
-        model: Any,
+        model: Any = None,
         feature_names: list[str] | None = None,
         task: str = 'auto',
         test_size: float = 0.2,
@@ -1154,6 +1156,7 @@ def check_data_drift(
     thresholds: dict | None = None,
     baseline_n_samples: int | None = None,
     align_to_model: bool = True,
+    allow_high_cardinality: list[str] | None = None,
 ) -> dict | None:
     """
     Compares a batch of recent data against the data a model was trained on and
@@ -1188,6 +1191,8 @@ def check_data_drift(
             column types (default). Set False to infer types from dtypes with
             get_schema(), or if you do not want the extra request. If the
             schema cannot be fetched the check proceeds with inferred types.
+        allow_high_cardinality (list): text columns whose values may be uploaded
+            even though there are many of them (see get_schema()).
 
     Returns:
         dict with ``status`` ("pass", "drift" or "insufficient_sample"),
@@ -1205,7 +1210,10 @@ def check_data_drift(
     else:
         baseline = _fetch_baseline_schema(model_id) if align_to_model else None
         aligned = baseline is not None
-        summary = get_schema_like(df, baseline) if aligned else get_schema(df)
+        summary = (
+            get_schema_like(df, baseline, allow_high_cardinality)
+            if aligned else get_schema(df, allow_high_cardinality=allow_high_cardinality)
+        )
     payload: dict = {"n_samples": int(len(df)), "features": summary.to_dict()["features"]}
     if label is not None:
         payload["label"] = label

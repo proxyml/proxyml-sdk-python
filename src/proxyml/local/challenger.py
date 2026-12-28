@@ -445,6 +445,7 @@ def train_auto_challenger(
     target_col: str,
     *,
     immutable_cols: list[str] | None = None,
+    allow_high_cardinality: list[str] | None = None,
     complexity: Complexity = Complexity.MODERATE,
     feature_names: list[str] | None = None,
     task: Literal["classification", "regression", "auto"] = "auto",
@@ -471,6 +472,7 @@ def train_auto_challenger(
         target_col: name of the column to train against — either real
             ground-truth labels or a black box's predictions.
         immutable_cols: passed through to ``get_schema()``.
+        allow_high_cardinality: passed through to ``get_schema()``.
         complexity: which rung of ``LADDERS`` to train at.
         feature_names: subset of feature columns to train on; omit for all.
         task: "classification", "regression", or "auto" to infer from ``target_col``.
@@ -482,7 +484,7 @@ def train_auto_challenger(
     target = df[target_col]
     features_df = df.drop(columns=[target_col])
 
-    schema = get_schema(features_df, immutable_cols=immutable_cols)
+    schema = get_schema(features_df, immutable_cols=immutable_cols, allow_high_cardinality=allow_high_cardinality)
     return train_challenger(
         features_df,
         target,

@@ -169,3 +169,9 @@ def test_drift_summary_refuses_new_raw_values_but_keeps_known_ones():
     assert get_schema_like(pd.DataFrame({"city": ["a", "b"] * 20}), baseline).features
     with pytest.raises(ValueError, match="city"):
         get_schema_like(pd.DataFrame({"city": [f"town{i}" for i in range(30)]}), baseline)
+
+
+def test_drift_summary_override_allows_new_raw_values():
+    baseline = get_schema(pd.DataFrame({"city": ["a", "b"] * 20}))
+    recent = pd.DataFrame({"city": [f"town{i}" for i in range(30)]})
+    assert get_schema_like(recent, baseline, allow_high_cardinality=["city"]).features

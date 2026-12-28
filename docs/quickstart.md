@@ -96,8 +96,6 @@ target_label = 1  # the outcome you want
 cf_df = find_counterfactual(
     sample=sample,
     target=target_label,
-    n_neighbors=10000,
-    perturbation_scale=0.1,
     version=None,  # None = latest surrogate version
 )
 

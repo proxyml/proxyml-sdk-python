@@ -51,8 +51,6 @@ print(f"Original prediction: {original_label}  →  Target: {target_label}")
 cf_df = proxyml.find_counterfactual(
     sample=sample,
     target=target_label,
-    n_neighbors=10000,
-    perturbation_scale=0.1,
     version=surrogate_version,
 )
 

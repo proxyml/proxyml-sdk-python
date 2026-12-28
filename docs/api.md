@@ -112,7 +112,7 @@ Generate synthetic data points using a previously uploaded schema.
 | Name | Type | Description |
 |---|---|---|
 | `num_points` | `int` | Number of data points to generate. Default `100`. |
-| `sample` | `list \| None` | If provided, generates neighbors blended around this instance, on your machine: the instance is not sent. Its neighbours are close copies of it, so training on them uploads rows like it. If `None`, samples from the global distribution. |
+| `sample` | `list \| None` | If provided, returns variations of this instance only (no rows drawn from the whole schema), generated on your machine: the instance is not sent. They are close copies of it, so training on them uploads rows like it. If `None`, samples from the global distribution. |
 | `as_df` | `bool` | If `True` (default), returns a typed `pd.DataFrame`. If `False`, returns the raw API response dict. |
 | `schema_name` | `str` | Name of the schema to use (as passed to `put_schema`). Keyword-only, required. |
 
@@ -505,7 +505,7 @@ See [`examples/ci_challenger_example.py`](../examples/ci_challenger_example.py) 
 
 ### `find_counterfactual(sample, target, n_neighbors=10000, perturbation_scale=0.1, version=None, as_df=True)`
 
-Find a minimal-change counterfactual that achieves a target prediction. It is solved directly from the surrogate on your machine: repeatable, and for classification aimed 1 logit past the boundary (less if that is out of reach) so that it is more likely to flip your own model. Always check it against that model. It can differ from what the REST API's search returns.
+Find a minimal-change counterfactual that achieves a target prediction. It is solved directly from the surrogate on your machine: repeatable, and for classification aimed 1 logit past the boundary (less if that is out of reach) so that it is more likely to flip your own model. Always check it against that model. A regression point target must be matched within 1% of the change asked for; if the features cannot do that (out of range, or only whole-number and category features), none is returned, so use a `[min, max]` range. It can differ from what the REST API's search returns.
 
 **Parameters**
 

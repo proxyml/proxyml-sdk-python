@@ -130,9 +130,11 @@ def test_train_surrogate_nulls_arrays(mock_post):
 def test_train_auto_surrogate_uploads_summary_only(mock_post):
     df = _df()
     df["y"] = rng.normal(size=len(df))
-    with patch("proxyml.client.put_schema", return_value=object()) as mock_put:
+    synthetic = df.drop(columns=["y"])
+    with patch("proxyml.client.put_schema", return_value=object()) as mock_put, \
+            patch("proxyml.client.synthesize_data", return_value=synthetic):
         mock_post.return_value = _resp({"ok": 1})
-        train_auto_surrogate(df, target_col="y", schema_name="s")
+        train_auto_surrogate(df, lambda f: [0.0] * len(f), schema_name="s", target_col="y")
     uploaded = mock_put.call_args.args[0]
     assert isinstance(uploaded.features[1], ArrayFeature)
     payload = mock_post.call_args.kwargs["payload"]

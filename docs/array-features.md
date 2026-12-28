@@ -17,9 +17,9 @@ import proxyml
 schema = proxyml.get_schema(df.drop(columns=["label"]))   # emb -> ArrayFeature
 proxyml.put_schema(schema, name="reviews", n_samples=len(df), source="data")
 
-# Train a surrogate on rows you already have. The embedding column is nulled before
-# anything is uploaded, and the surrogate is fit on the other features.
-proxyml.train_auto_surrogate(df, target_col="label", schema_name="reviews")
+# Train a surrogate of your model. It labels synthetic rows on your machine (each given the
+# embedding of one of your rows); embeddings are nulled before anything is uploaded.
+proxyml.train_auto_surrogate(df, my_model, schema_name="reviews", target_col="label")
 
 # Explanations hold the embedding fixed at the instance's value.
 instance = df.drop(columns=["label"]).iloc[0].tolist()   # the embedding is one element, a list/ndarray
@@ -31,6 +31,9 @@ proxyml.check_data_drift(model_id, recent_df)
 ```
 
 ## What leaves your machine
+
+`predict`, `explain_local`, `find_counterfactual` and `synthesize_data(sample=...)` run on your machine from the
+downloaded model or schema, so the rows you pass to them are not sent.
 
 Only a **summary** of each array column is stored: its width, its centroid
 (the mean vector) and its rms radius (the typical distance of a row from the

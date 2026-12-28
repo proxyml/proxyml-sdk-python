@@ -104,7 +104,7 @@ See [`docs/array-features.md`](docs/array-features.md) for embeddings and other 
 | `put_schema(schema, name)` | Upload a schema to the API under a name |
 | `synthesize_data(num_points, sample, as_df, schema_name)` | Generate synthetic data points |
 | `train_surrogate(samples, predictions, feature_names, task, test_size, schema_name)` | Train a surrogate model |
-| `train_auto_surrogate(data, target_col, ...)` | Load data + train a surrogate in one call, skipping synthesis |
+| `train_auto_surrogate(data, model, ...)` | Infer a schema, synthesize rows, label them with your model and train, in one call |
 | `export_surrogate(version)` | Export a surrogate for offline scoring via `predict_from_export` |
 | `predict(sample, version)` | Score a single sample with the surrogate model |
 | `find_counterfactual(sample, target, ...)` | Find a counterfactual for a given sample |

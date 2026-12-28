@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+- `train_auto_surrogate(data, model, ...)` takes your model instead of a label column, and trains on synthetic rows
+  labelled on your machine, so your rows are no longer uploaded.
+- `predict`, `predict_batch`, `explain_local`, `explain_local_batch`, `find_counterfactual(s)` and
+  `synthesize_data(sample=...)` run locally from the downloaded model or schema. The rows you pass are not sent.
+  Numeric-looking class labels are returned as numbers.
+- Text columns with many distinct values are refused by `get_schema` unless named in `allow_high_cardinality`.
+
 ### Fixed
 - `get_schema` typed every integer column as a count, which is synthesized far too narrow for amounts, durations and the like. Integers spread much wider than a count, or negative, are now continuous. Regenerate the schema and retrain affected models.
 - Uploading a schema with boolean or categorical-number columns crashed. Requires `proxyml-core>=0.4.2`.

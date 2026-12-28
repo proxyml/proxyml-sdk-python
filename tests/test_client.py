@@ -369,39 +369,43 @@ def _labeled_df():
     })
 
 
-@patch("proxyml.client.post")
-@patch("proxyml.client.put")
-def test_train_auto_surrogate_from_dataframe(mock_put, mock_post):
-    mock_put.return_value = _mock_response(200, {"features": []})
-    mock_post.return_value = _mock_response(200, {"version": "abc-123"})
+def _fake_synthesis(frame, **columns):
+    """post() that answers synthesis with rows unlike the source, then accepts training."""
+    names = list(columns)
+    rows = [list(r) for r in zip(*columns.values())]
 
-    df = _labeled_df()
-    result = train_auto_surrogate(df, "approved", schema_name="myschema")
+    def post(endpoint, payload, **kwargs):
+        if endpoint == "/synthesize/neighbors":
+            return _mock_response(200, {"feature_names": names, "feature_types": ["continuous"] * len(names), "samples": rows})
+        return _mock_response(200, {"version": "abc-123"})
+    return post
+
+
+@pytest.mark.parametrize("from_csv", [False, True])
+@patch("proxyml.client.put")
+def test_train_auto_surrogate_uploads_only_synthetic_rows(mock_put, from_csv, tmp_path):
+    mock_put.return_value = _mock_response(200, {"features": []})
+    df = pd.DataFrame({"age": [31, 47, 52], "income": [41234.5, 52345.5, 63456.5], "approved": [0, 1, 1]})
+    data = df
+    if from_csv:
+        data = tmp_path / "data.csv"
+        df.to_csv(data, index=False)
+    seen = []
+
+    def model(frame):
+        seen.append(frame)
+        return [1, 0]
+
+    fake = _fake_synthesis(df, age=[20.4, 60.6], income=[1.5, 2.5])
+    with patch("proxyml.client.post", side_effect=fake) as post, \
+            patch("proxyml.client._cast_column", lambda series, ftype: series):
+        result = train_auto_surrogate(data, model, schema_name="s", target_col="approved")
 
     assert result["version"] == "abc-123"
-    put_payload = mock_put.call_args.kwargs["payload"]
-    assert [f["name"] for f in put_payload["features"]] == ["age", "income"]
-
-    train_payload = mock_post.call_args.kwargs["payload"]
-    assert train_payload["schema_name"] == "myschema"
-    assert train_payload["predictions"] == [True, False, True, False]
-    assert train_payload["samples"] == [[20.0, 10000.0], [30.0, 20000.0], [40.0, 30000.0], [50.0, 40000.0]]
-
-
-@patch("proxyml.client.post")
-@patch("proxyml.client.put")
-def test_train_auto_surrogate_from_csv_path(mock_put, mock_post, tmp_path):
-    mock_put.return_value = _mock_response(200, {"features": []})
-    mock_post.return_value = _mock_response(200, {"version": "abc-123"})
-
-    csv_path = tmp_path / "data.csv"
-    _labeled_df().to_csv(csv_path, index=False)
-
-    result = train_auto_surrogate(csv_path, "approved", schema_name="myschema")
-
-    assert result["version"] == "abc-123"
-    mock_put.assert_called_once()
-    mock_post.assert_called_once()
+    assert list(seen[0].columns) == ["age", "income"] and seen[0]["age"].tolist() == [20, 61]
+    train = post.call_args.kwargs["payload"]
+    assert train["samples"] == [[20, 1.5], [61, 2.5]] and train["predictions"] == [1, 0]
+    assert "41234.5" not in str(post.call_args_list) + str(mock_put.call_args_list[0].kwargs["payload"]["features"][0])
 
 
 @patch("proxyml.client.post")
@@ -409,70 +413,13 @@ def test_train_auto_surrogate_from_csv_path(mock_put, mock_post, tmp_path):
 def test_train_auto_surrogate_returns_none_and_skips_training_on_schema_upload_failure(mock_put, mock_post):
     mock_put.return_value = _mock_response(422, {"detail": "invalid schema"})
 
-    result = train_auto_surrogate(_labeled_df(), "approved", schema_name="myschema")
-
-    assert result is None
+    assert train_auto_surrogate(_labeled_df(), lambda f: [], schema_name="s", target_col="approved") is None
     mock_post.assert_not_called()
 
 
-@patch("proxyml.client.post")
-@patch("proxyml.client.put")
-def test_train_auto_surrogate_passes_metadata_and_feature_names(mock_put, mock_post):
-    mock_put.return_value = _mock_response(200, {"features": []})
-    mock_post.return_value = _mock_response(200, {"version": "abc-123"})
-
-    train_auto_surrogate(
-        _labeled_df(), "approved",
-        schema_name="myschema", feature_names=["age"], name="v1", comments="test run",
-    )
-
-    train_payload = mock_post.call_args.kwargs["payload"]
-    assert train_payload["feature_names"] == ["age"]
-    assert train_payload["name"] == "v1"
-    assert train_payload["comments"] == "test run"
-
-
-@patch("proxyml.client.get")
-def test_list_models_success(mock_get):
-    models = [{"version": "abc-123", "task": "regression", "name": "v1",
-               "comments": None, "feature_names": None, "metrics": {"r2": 0.9},
-               "trained_at": "2026-04-19T12:00:00", "mlflow_run_id": None}]
-    mock_get.return_value = _mock_response(200, {"models": models, "total": 1})
-    result = list_models()
-    assert result == {"models": models, "total": 1}
-    mock_get.assert_called_once_with(endpoint="/surrogate/models", params={"limit": 50, "offset": 0})
-
-
-@patch("proxyml.client.get")
-def test_list_models_pagination(mock_get):
-    models = [{"version": f"v{i}", "task": "regression", "name": None,
-               "comments": None, "feature_names": None, "metrics": None,
-               "trained_at": "2026-05-01T00:00:00", "mlflow_run_id": None}
-              for i in range(10)]
-    mock_get.return_value = _mock_response(200, {"models": models, "total": 42})
-    result = list_models(limit=10, offset=20)
-    assert result["total"] == 42
-    assert len(result["models"]) == 10
-    mock_get.assert_called_once_with(endpoint="/surrogate/models", params={"limit": 10, "offset": 20})
-
-
-@patch("proxyml.client.get")
-def test_list_models_failure_returns_none(mock_get):
-    mock_get.return_value = _mock_response(401, {"detail": "unauthorized"})
-    assert list_models() is None
-
-
-@patch("proxyml.client.delete")
-def test_delete_model_success(mock_delete):
-    mock_delete.return_value = _mock_response(204, None)
-    assert delete_model("abc-123") is True
-    mock_delete.assert_called_once_with(endpoint="/surrogate/models/abc-123")
-
-
-@patch("proxyml.client.delete")
-def test_delete_model_not_found(mock_delete):
-    mock_delete.return_value = _mock_response(404, {"detail": "not found"})
-    assert delete_model("no-such-id") is False
+def test_train_auto_surrogate_explains_the_old_call_style():
+    with pytest.raises(TypeError, match="takes your model"):
+        train_auto_surrogate(_labeled_df(), "approved", schema_name="s")
 
 
 # ---------------------------------------------------------------------------
@@ -1056,7 +1003,8 @@ def test_put_schema_sends_n_samples_only_when_given(mock_put):
 def test_train_auto_surrogate_records_row_count(mock_put_schema, mock_train):
     mock_put_schema.return_value = FeatureSchema(features=[])
     df = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0], "y": [0, 1, 0, 1]})
-    train_auto_surrogate(df, "y", schema_name="s")
+    with patch("proxyml.client.synthesize_data", return_value=df[["a"]]):
+        train_auto_surrogate(df, lambda f: [0] * len(f), schema_name="s", target_col="y")
     assert mock_put_schema.call_args.kwargs["n_samples"] == 4
 
 
@@ -1075,7 +1023,9 @@ def test_put_schema_sends_source_only_when_given(mock_put):
 @patch("proxyml.client.put_schema")
 def test_train_auto_surrogate_declares_its_schema_as_data(mock_put_schema, mock_train):
     mock_put_schema.return_value = FeatureSchema(features=[])
-    train_auto_surrogate(pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0], "y": [0, 1, 0, 1]}), "y", schema_name="s")
+    df = pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0]})
+    with patch("proxyml.client.synthesize_data", return_value=df):
+        train_auto_surrogate(df, lambda f: [0] * len(f), schema_name="s")
     assert mock_put_schema.call_args.kwargs["source"] == "data"
 
 

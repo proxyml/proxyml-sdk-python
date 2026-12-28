@@ -142,28 +142,29 @@ Train a surrogate model on scored synthetic data.
 
 ---
 
-### `train_auto_surrogate(data, target_col, feature_names=None, task="auto", test_size=0.2, *, schema_name, immutable_cols=None, name=None, comments=None)`
+### `train_auto_surrogate(data, model, feature_names=None, task="auto", test_size=0.2, *, schema_name, target_col=None, n_samples=1000, immutable_cols=None, allow_high_cardinality=None, name=None, comments=None)`
 
-Convenience wrapper for the common case where you already have samples and a target/prediction column in one place. Loads `data`, infers and uploads a schema, and trains a surrogate against `target_col` — all in one call. Skips `synthesize_data()` entirely, since `data` already contains the samples you want to train on (if you need the server to generate synthetic samples for you to score first, use `synthesize_data()` + `train_surrogate()` directly — see [`examples/basic_usage.py`](../examples/basic_usage.py)).
+Trains a surrogate of your model in one call without uploading your rows: infers and uploads a schema from `data`, generates synthetic rows from it, has `model` label them on your machine, and trains on those.
 
 **Parameters**
 
 | Name | Type | Description |
 |---|---|---|
-| `data` | `str \| Path \| pd.DataFrame` | A CSV path, or an already-loaded DataFrame, containing both the feature columns and `target_col`. |
-| `target_col` | `str` | Name of the column to train against — either real ground-truth labels or a black box's predictions. |
-| `feature_names` | `list[str] \| None` | Subset of feature columns to train on; omit for all. The full sample width is always uploaded — this only tells the surrogate which columns to fit on. |
+| `data` | `str \| Path \| pd.DataFrame` | Your own rows, in the columns your model takes. Used to infer the schema; never uploaded. |
+| `model` | object with `predict`, or callable | Receives a DataFrame with the columns of `data`; returns one prediction per row. |
+| `feature_names` | `list[str] \| None` | Subset of feature columns to train on; omit for all. |
 | `task` | `str` | `"auto"`, `"classification"`, or `"regression"`. |
-| `test_size` | `float` | Fraction of data held out for evaluation. Default `0.2`. |
+| `test_size` | `float` | Fraction of the synthetic data held out for evaluation. Default `0.2`. |
 | `schema_name` | `str` | Name to store the inferred schema under. Keyword-only, required. |
-| `immutable_cols` | `list[str] \| None` | Passed through to `get_schema`. |
-| `name` | `str \| None` | Optional human-readable label for this version. |
-| `comments` | `str \| None` | Optional free-text notes stored with the model. |
+| `target_col` | `str \| None` | A label column in `data` to leave out of the features. |
+| `n_samples` | `int` | Synthetic rows to label and train on. Default `1000`. |
+| `immutable_cols`, `allow_high_cardinality` | `list[str] \| None` | Passed through to `get_schema`. |
+| `name`, `comments` | `str \| None` | Optional label and notes stored with the model. |
 
-**Returns** `dict | None` — same shape as `train_surrogate`, or `None` if schema upload or training failed.
+**Returns** `dict | None` — same shape as `train_surrogate`, or `None` if schema upload, synthesis or training failed.
 
 ```python
-result = proxyml.train_auto_surrogate("data.csv", "approved", schema_name="my_schema")
+result = proxyml.train_auto_surrogate("data.csv", my_model, schema_name="my_schema", target_col="approved")
 version = result["version"]
 ```
 

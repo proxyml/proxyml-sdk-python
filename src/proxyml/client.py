@@ -599,6 +599,8 @@ def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_s
             if response['counterfactual'] is None:
                 logger.warning("No counterfactual found: %s", response.get('warning'))
                 return None
+            if response.get('warning'):
+                logger.warning("Counterfactual warning: %s", response['warning'])
             return _frame_from_row(response['counterfactual'], response['feature_names'], response['feature_types'])
         return response
     logger.error(
@@ -724,6 +726,8 @@ def find_counterfactuals(
                         logger.warning("No counterfactual found: %s", item['warning'])
                     results.append(None)
                 else:
+                    if item.get('warning'):
+                        logger.warning("Counterfactual warning: %s", item['warning'])
                     row = _restore_arrays(item['counterfactual'], original)
                     results.append(_frame_from_row(row, feature_names, feature_types))
             return results

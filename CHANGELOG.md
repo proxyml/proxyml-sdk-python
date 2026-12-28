@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `find_counterfactual` and `find_counterfactuals` now log the server's warning when a counterfactual is returned (for example, after the search was widened). With the default DataFrame output it was silently dropped.
+
 ## [0.15.0] - 2026-11-30
 
 ### Added

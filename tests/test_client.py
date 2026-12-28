@@ -1285,3 +1285,18 @@ def test_delete_drift_check(mock_delete):
     assert delete_drift_check("m1", "zz") is False
     mock_delete.return_value = _mock_response(500, {})
     assert delete_drift_check("m1", "s1") is False
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@patch("proxyml.client.post")
+def test_counterfactual_warning_logged_when_result_returned(mock_post, batch, caplog):
+    item = {"counterfactual": [1.5, "yes"], "warning": "search was widened"}
+    names = {"feature_names": ["x", "flag"], "feature_types": ["numeric_continuous", "categorical_nominal"]}
+    body = {"results": [item], **names} if batch else {**item, **names}
+    mock_post.return_value = MagicMock(status_code=200, json=lambda: body)
+    if batch:
+        result = find_counterfactuals([[1.0, "no"]], target="good")[0]
+    else:
+        result = find_counterfactual([1.0, "no"], target="good")
+    assert result is not None
+    assert "Counterfactual warning: search was widened" in caplog.text

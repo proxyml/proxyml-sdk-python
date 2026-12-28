@@ -128,7 +128,7 @@ Generate synthetic data points using a previously uploaded schema.
 
 Train a surrogate model on scored synthetic data.
 
-The rows you pass are uploaded as they are. Pass synthetic rows (from `synthesize_data`) to keep real data on your machine.
+> **Warning:** `train_surrogate` uploads `samples` and `predictions` to the ProxyML server as you pass them. Nothing checks that they are synthetic. To keep your real rows on your machine, train on rows from `synthesize_data`.
 
 **Parameters**
 

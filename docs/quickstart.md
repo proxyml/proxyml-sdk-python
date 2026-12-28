@@ -66,6 +66,8 @@ local_df = synthesize_data(num_points=200, sample=instance, schema_name=SCHEMA_N
 
 Score the synthetic data with your black-box model, then train a surrogate:
 
+> **Warning:** `train_surrogate` uploads `samples` and `predictions` to the ProxyML server as you pass them. Nothing checks that they are synthetic. To keep your real rows on your machine, train on rows from `synthesize_data`.
+
 ```python
 from proxyml import train_surrogate
 

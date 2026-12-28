@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
+### Added
+- `find_counterfactual` and `find_counterfactuals` take an optional `model=`. Your model checks each counterfactual on
+  your machine, and while it disagrees with the surrogate the counterfactual is pushed further. The outcome is reported
+  as `model_check` (in `df.attrs` for DataFrames). Without `model`, results are unchanged.
+
 ## [0.16.0] - 2026-12-28
 
 ### Changed (breaking)

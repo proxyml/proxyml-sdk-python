@@ -14,7 +14,7 @@ from proxyml_core.export import ExportError, SurrogateExport
 from proxyml_core.inference import CONTRIBUTION_NOTE, LocalSurrogate
 from proxyml_core.inputs import InputError, normalize_values
 from proxyml_core.neighbors import row_neighbors
-from proxyml_core.schema import FeatureSchema
+from proxyml_core.schema import FeatureSchema, match_category
 
 logger = logging.getLogger(__name__)
 
@@ -653,6 +653,154 @@ def _run_locally(what: str, version: str | None, call) -> Any:
         return None
 
 
+# ── checking counterfactuals against the caller's model ──────────────────────
+# How far past the surrogate's boundary to aim, in logits. None is the usual
+# counterfactual; the rest are tried only while the caller's model disagrees.
+_MODEL_MARGINS = (None, 2.0, 4.0, 8.0)
+
+
+def _predict_fn(model: Any) -> Any:
+    fn = getattr(model, "predict", None) or model
+    if not callable(fn):
+        raise TypeError("model must be an object with predict, or a function")
+    return fn
+
+
+def _as_python(value: Any) -> Any:
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _like_value(value: Any, original: Any) -> Any:
+    """``value``, in the type the caller used for this feature."""
+    if isinstance(original, bool):
+        return str(value).lower() == "true"
+    if isinstance(original, str):
+        return str(value)
+    if isinstance(original, int):
+        number = float(value)
+        return int(number) if number.is_integer() else number
+    if isinstance(original, float):
+        return float(value)
+    return value
+
+
+def _model_row(row: list, sample: list, normalized: Any) -> list:
+    """``row`` as the caller's model should see it: unchanged values are exactly the sample's."""
+    out = []
+    for value, original, before in zip(row, sample, normalized):
+        original = _as_python(original)
+        if _is_array_value(original) or value == before:
+            out.append(original)
+        else:
+            out.append(_like_value(value, original))
+    return out
+
+
+def _checked_counterfactuals(samples: list, target: Any, version: str | None, model: Any) -> tuple | None:
+    """Counterfactuals pushed further until the caller's ``model`` reaches ``target``.
+
+    Returns (surrogate, schema_warning, results), or None (logged) if the
+    surrogate cannot be used. Errors from ``model`` itself are raised.
+    """
+    predict_fn = _predict_fn(model)
+    loaded = _load_surrogate(version)
+    if loaded is None:
+        return None
+    surrogate, schema_warning = loaded
+    samples = [list(s) for s in samples]
+    try:
+        goal = surrogate.target(target)
+        stripped = _strip_rows(samples)
+        normalized = [normalize_values(row, surrogate.features) for row in stripped]
+        results = surrogate.counterfactuals(stripped, target)
+    except (InputError, ExportError, ValueError, TypeError) as e:
+        logger.error("Counterfactual failed: %s", e)
+        return None
+
+    classify = surrogate.task != "regression"
+    point_target = not classify and not isinstance(goal, tuple)
+    proba_fn = getattr(model, "predict_proba", None)
+    column = None
+    if classify and proba_fn is not None and getattr(model, "classes_", None) is not None:
+        match = match_category(goal, list(model.classes_))
+        if match is not None:
+            column = list(model.classes_).index(match)
+
+    def score(rows: list) -> list[tuple]:
+        """(prediction, reached the target, probability of the target) for each row."""
+        frame = pd.DataFrame(rows, columns=surrogate.feature_names)
+        predictions = [_as_python(p) for p in np.asarray(predict_fn(frame)).ravel().tolist()]
+        if len(predictions) != len(rows):
+            raise ValueError(f"The model returned {len(predictions)} predictions for {len(rows)} rows.")
+        probabilities = [None] * len(rows)
+        if column is not None:
+            probabilities = [float(p) for p in np.asarray(proba_fn(frame))[:, column]]
+        reached = []
+        for prediction in predictions:
+            if classify:
+                label = match_category(prediction, list(surrogate.classes_))
+                if label is None:
+                    raise ValueError(
+                        f"The model returned {prediction!r}, which is not one of the surrogate's classes "
+                        f"{[_as_python(c) for c in surrogate.classes_]}. model must return class labels."
+                    )
+                reached.append(bool(label == goal))
+            elif point_target:
+                reached.append(None)
+            else:
+                reached.append(bool(goal[0] <= float(prediction) <= goal[1]))
+        return list(zip(predictions, reached, probabilities))
+
+    if not samples:
+        return surrogate, schema_warning, results
+    before = score([_model_row(list(n), s, n) for n, s in zip(normalized, samples)])
+    checks = [
+        {
+            "reached_target": False, "already_target": reached, "prediction_before": prediction,
+            "prediction": None, "probability_before": probability, "probability": None, "attempts": 0,
+        }
+        for prediction, reached, probability in before
+    ]
+
+    pending = list(range(len(samples)))
+    found = results
+    for step, margin in enumerate(_MODEL_MARGINS):
+        if step:
+            found = surrogate.counterfactuals([stripped[i] for i in pending], target, margin)
+        tried = [(i, item) for i, item in zip(pending, found) if item["counterfactual"] is not None]
+        if not tried:
+            break
+        scores = score([_model_row(item["counterfactual"], samples[i], normalized[i]) for i, item in tried])
+        pending = []
+        for (i, item), (prediction, reached, probability) in zip(tried, scores):
+            check = checks[i]
+            check["attempts"] += 1
+            better = probability is not None and check["probability"] is not None \
+                and probability > check["probability"]
+            # keep the smallest change unless this one reaches the target or gets closer to it
+            if step == 0 or reached or better:
+                results[i] = item
+                check.update(reached_target=reached, prediction=prediction, probability=probability)
+            # nothing to push for: already there, reached, or regression (margins do not apply)
+            if classify and not reached and not check["already_target"]:
+                pending.append(i)
+        if not pending:
+            break
+
+    for sample, item, check in zip(samples, results, checks):
+        item["counterfactual"] = _restore_arrays(item["counterfactual"], sample)
+        item["model_check"] = check
+        notes = [item["warning"].replace("The model already", "The surrogate already")] if item["warning"] else []
+        if item["counterfactual"] is not None and check["reached_target"] is False:
+            notes.append(f"Your model predicts {check['prediction']!r} for this counterfactual, not the target.")
+            was, now = check["probability_before"], check["probability"]
+            if now is not None:
+                moved = "rose" if now > was else "fell" if now < was else "did not change"
+                notes.append(f"Its probability of the target {moved} ({was:.3f} to {now:.3f}).")
+        item["warning"] = " ".join(notes) or None
+    return surrogate, schema_warning, results
+
+
 def predict(sample: list, version: str | None = None) -> Any:
     """
     Calls a surrogate model to make a single prediction.
@@ -676,7 +824,7 @@ def predict(sample: list, version: str | None = None) -> Any:
     return _run_locally("Surrogate prediction", version, call)
 
 
-def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_scale: float = 0.1, version: str | None = None, as_df: bool = True) -> Any:
+def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_scale: float = 0.1, version: str | None = None, as_df: bool = True, *, model: Any = None) -> Any:
     """
     Attempts to find a counterfactual sample: a sample that is near to a given sample in featurespace, but with a specified prediction. Counterfactuals are
     not guaranteed i.e., it's possible to not be able to find a nearby sample with the desired label / target value.
@@ -688,25 +836,41 @@ def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_s
             the model rather than searched for; accepted so that existing calls keep working.
         version (str): name of the surrogate model to run, defaults to "default."
         as_df (bool): if True, return the counterfactual as a dataframe. If False, returns JSON object.
+        model: optional. Your own model: an object with ``predict``, or a function, taking a
+            DataFrame of all the schema's features and returning class labels (or values, for
+            regression). It runs here. While it disagrees with the surrogate, the counterfactual
+            is pushed further, up to three more times; reaching the target is still not guaranteed.
+            The outcome is in ``model_check`` (JSON) or ``df.attrs["model_check"]``. If the object
+            also has ``predict_proba`` and ``classes_``, it includes the target's probability
+            before and after. Regression counterfactuals are checked but not pushed.
     Returns:
         JSON counterfactual if as_df=False, pandas DataFrame if as_df=True, None if an error occurred.
     """
-    def call(model, schema_warning):
-        found = model.counterfactuals([_strip_arrays(sample)], target)[0]
+    def build(surrogate, schema_warning, found):
         return {
-            # array slots are null; the counterfactual holds them fixed at the sample's value
-            'counterfactual': _restore_arrays(found['counterfactual'], sample),
-            'feature_names': model.feature_names,
-            'feature_types': [f.type for f in model.features],
+            'counterfactual': found['counterfactual'],
+            'feature_names': surrogate.feature_names,
+            'feature_types': [f.type for f in surrogate.features],
             'outlier_score': found['outlier_score'],
-            'task': model.task,
+            'task': surrogate.task,
             'target_label': target,
             'warning': found['warning'],
             'schema_warning': schema_warning,
             'usage': None,
+            **({'model_check': found['model_check']} if 'model_check' in found else {}),
         }
 
-    response = _run_locally("Counterfactual", version, call)
+    def call(surrogate, schema_warning):
+        found = surrogate.counterfactuals([_strip_arrays(sample)], target)[0]
+        # array slots are null; the counterfactual holds them fixed at the sample's value
+        found['counterfactual'] = _restore_arrays(found['counterfactual'], sample)
+        return build(surrogate, schema_warning, found)
+
+    if model is None:
+        response = _run_locally("Counterfactual", version, call)
+    else:
+        checked = _checked_counterfactuals([sample], target, version, model)
+        response = None if checked is None else build(checked[0], checked[1], checked[2][0])
     if response is None or not as_df:
         return response
     if response['counterfactual'] is None:
@@ -714,7 +878,10 @@ def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_s
         return None
     if response.get('warning'):
         logger.warning("Counterfactual warning: %s", response['warning'])
-    return _frame_from_row(response['counterfactual'], response['feature_names'], response['feature_types'])
+    frame = _frame_from_row(response['counterfactual'], response['feature_names'], response['feature_types'])
+    if 'model_check' in response:
+        frame.attrs['model_check'] = response['model_check']
+    return frame
 
 
 def interpret_counterfactual(
@@ -795,6 +962,8 @@ def find_counterfactuals(
     perturbation_scale: float = 0.1,
     version: str | None = None,
     as_dfs: bool = True,
+    *,
+    model: Any = None,
 ) -> Any:
     """
     Attempts to find counterfactual samples: samples that are near a given sample in featurespace, but with a specified prediction. Counterfactuals are
@@ -806,26 +975,40 @@ def find_counterfactuals(
         n_neighbors, perturbation_scale: ignored. Counterfactuals are solved directly from
             the model rather than searched for; accepted so that existing calls keep working.
         version (str): name of the surrogate model to run, defaults to "default."
-        as_df (bool): if True, return the counterfactual as a dataframe. If False, returns JSON object.
+        as_dfs (bool): if True, return dataframes. If False, returns JSON object.
+        model: optional. Your own model: an object with ``predict``, or a function, taking a
+            DataFrame of all the schema's features and returning class labels (or values, for
+            regression). It runs here. While it disagrees with the surrogate, the counterfactual
+            is pushed further, up to three more times; reaching the target is still not guaranteed.
+            The outcome is in ``model_check`` (JSON) or ``df.attrs["model_check"]``. If the object
+            also has ``predict_proba`` and ``classes_``, it includes the target's probability
+            before and after. Regression counterfactuals are checked but not pushed.
     Returns:
         JSON counterfactuals if as_df=False, pandas DataFrame if as_df=True, None if an error occurred.
     """
-    def call(model, schema_warning):
-        results = model.counterfactuals(_strip_rows(samples), target)
-        for item, original in zip(results, samples):
-            item['counterfactual'] = _restore_arrays(item['counterfactual'], original)
+    def build(surrogate, schema_warning, results):
         return {
             'results': results,
-            'feature_names': model.feature_names,
-            'feature_types': [f.type for f in model.features],
-            'task': model.task,
+            'feature_names': surrogate.feature_names,
+            'feature_types': [f.type for f in surrogate.features],
+            'task': surrogate.task,
             'target_label': target,
-            'model_version': model.model_version,
+            'model_version': surrogate.model_version,
             'schema_warning': schema_warning,
             'usage': None,
         }
 
-    data = _run_locally("Batch counterfactual", version, call)
+    def call(surrogate, schema_warning):
+        results = surrogate.counterfactuals(_strip_rows(samples), target)
+        for item, original in zip(results, samples):
+            item['counterfactual'] = _restore_arrays(item['counterfactual'], original)
+        return build(surrogate, schema_warning, results)
+
+    if model is None:
+        data = _run_locally("Batch counterfactual", version, call)
+    else:
+        checked = _checked_counterfactuals(samples, target, version, model)
+        data = None if checked is None else build(*checked)
     if data is None or not as_dfs:
         return data
     results = []
@@ -837,7 +1020,10 @@ def find_counterfactuals(
             continue
         if item.get('warning'):
             logger.warning("Counterfactual warning: %s", item['warning'])
-        results.append(_frame_from_row(item['counterfactual'], data['feature_names'], data['feature_types']))
+        frame = _frame_from_row(item['counterfactual'], data['feature_names'], data['feature_types'])
+        if 'model_check' in item:
+            frame.attrs['model_check'] = item['model_check']
+        results.append(frame)
     return results
 
 

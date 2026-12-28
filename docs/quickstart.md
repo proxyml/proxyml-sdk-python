@@ -41,7 +41,8 @@ The schema is auto-generated from column dtypes:
 | dtype | Feature type | Notes |
 |---|---|---|
 | `float` | `ContinuousFeature` | mean, std, min, max |
-| `int` | `CountFeature` | Poisson lambda, max |
+| `int`, small and non-negative | `CountFeature` | Poisson lambda, max |
+| `int`, otherwise | `ContinuousFeature` | mean, std, min, max |
 | `bool` | `CategoricalFeature` | true/false frequencies |
 | `object` | `CategoricalFeature` | category frequencies |
 
@@ -99,6 +100,7 @@ cf_df = find_counterfactual(
     sample=sample,
     target=target_label,
     version=None,  # None = latest surrogate version
+    model=my_model,  # optional: push further if your model disagrees
 )
 
 if cf_df is not None:
@@ -116,6 +118,8 @@ if cf_df is not None:
     )
     print(explanation)
 ```
+
+Pass your model as `model=` and ProxyML checks each counterfactual against it, on your machine. While your model disagrees with the surrogate, the counterfactual is pushed further, up to three more times. That usually means somewhat bigger changes, and reaching the target is still not guaranteed. `cf_df.attrs["model_check"]` says what happened.
 
 ## Step 5 — Query the Surrogate Directly
 

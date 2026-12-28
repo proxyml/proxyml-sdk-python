@@ -68,10 +68,10 @@ proxyml.train_surrogate(
 
 # 6. Find a counterfactual explanation
 sample = df.iloc[0].tolist()
-cf = proxyml.find_counterfactual(sample=sample, target=1, version=None)
+cf = proxyml.find_counterfactual(sample=sample, target=1, version=None, model=my_model)  # model is optional
 
 if cf is not None:
-    original = synth_df.iloc[0].to_dict()
+    original = df.iloc[0].to_dict()
     cf_dict = cf.iloc[0].to_dict()
     current_pred = my_model.predict([sample])[0]
     cf_pred = my_model.predict([cf.values.tolist()[0]])[0]
@@ -83,6 +83,8 @@ if cf is not None:
     )
     print(explanation)
 ```
+
+Pass your model as `model=` and ProxyML checks each counterfactual against it, on your machine. While your model disagrees with the surrogate, the counterfactual is pushed further, up to three more times. That usually means somewhat bigger changes, and reaching the target is still not guaranteed.
 
 See [`docs/array-features.md`](docs/array-features.md) for embeddings and other vector columns, [`docs/challenger.md`](docs/challenger.md) for the end-to-end challenger flow (train, upload, CI, PR comments), [`docs/quickstart.md`](docs/quickstart.md) for a full walkthrough and [`docs/api.md`](docs/api.md) for complete API reference.
 

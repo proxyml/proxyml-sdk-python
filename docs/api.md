@@ -503,7 +503,7 @@ See [`examples/ci_challenger_example.py`](../examples/ci_challenger_example.py) 
 
 ## Counterfactual Explanation
 
-### `find_counterfactual(sample, target, n_neighbors=10000, perturbation_scale=0.1, version=None, as_df=True)`
+### `find_counterfactual(sample, target, n_neighbors=10000, perturbation_scale=0.1, version=None, as_df=True, *, model=None)`
 
 Find a minimal-change counterfactual that achieves a target prediction. It is solved directly from the surrogate on your machine: repeatable, and for classification aimed 1 logit past the boundary (less if that is out of reach) so that it is more likely to flip your own model. Always check it against that model. A regression point target must be matched within 1% of the change asked for; if the features cannot do that (out of range, or only whole-number and category features), none is returned, so use a `[min, max]` range. It can differ from what the REST API's search returns.
 
@@ -516,6 +516,7 @@ Find a minimal-change counterfactual that achieves a target prediction. It is so
 | `n_neighbors`, `perturbation_scale` | | Ignored; accepted so existing calls keep working. |
 | `version` | `str \| None` | Surrogate version UUID. `None` uses the latest version. |
 | `as_df` | `bool` | If `True` (default), returns a `pd.DataFrame`. If `False`, returns the raw API response dict. |
+| `model` | object or function | Optional. Your model: it has `predict`, or is a function. See below. |
 
 **Returns** `pd.DataFrame | dict | None`
 - `pd.DataFrame` (or `dict`) with the counterfactual instance on success.
@@ -523,9 +524,31 @@ Find a minimal-change counterfactual that achieves a target prediction. It is so
 
 Immutable columns (set in the schema) are excluded from the counterfactual search automatically.
 
+**Checking against your model**
+
+Pass your model as `model=` and ProxyML checks each counterfactual against it, on your machine. While your model disagrees with the surrogate, the counterfactual is pushed further, up to three more times. That usually means somewhat bigger changes, and reaching the target is still not guaranteed.
+
+`model` receives a DataFrame with all the schema's features and returns class labels (values, for regression). The outcome is in `result["model_check"]`, or `df.attrs["model_check"]` for a DataFrame:
+
+| Key | Description |
+|---|---|
+| `reached_target` | Whether your model gives the target for the returned row (`None` for a regression point target). |
+| `already_target` | Whether it already did for your sample. |
+| `prediction_before`, `prediction` | Your model's output for the sample and for the counterfactual. |
+| `probability_before`, `probability` | Probability of the target, if `model` has `predict_proba` and `classes_`; otherwise `None`. |
+| `attempts` | How many counterfactuals were tried. |
+
+If nothing reaches the target, you get the candidate with the highest probability of it (the smallest change if there are no probabilities). Regression counterfactuals are checked but not pushed. Errors raised by your model are not caught.
+
+```python
+cf = find_counterfactual(sample, "good", model=my_model)
+if cf is not None:
+    print(cf.attrs["model_check"])
+```
+
 ---
 
-### `find_counterfactuals(samples, target, n_neighbors=10000, perturbation_scale=0.1, version=None, as_dfs=True)`
+### `find_counterfactuals(samples, target, n_neighbors=10000, perturbation_scale=0.1, version=None, as_dfs=True, *, model=None)`
 
 Find counterfactuals for multiple instances, locally, as `find_counterfactual` does.
 
@@ -538,6 +561,7 @@ Find counterfactuals for multiple instances, locally, as `find_counterfactual` d
 | `n_neighbors`, `perturbation_scale` | | Ignored; accepted so existing calls keep working. |
 | `version` | `str \| None` | Surrogate version UUID. `None` uses the latest version. |
 | `as_dfs` | `bool` | If `True` (default), returns a list of results. If `False`, returns the raw API response dict. |
+| `model` | object or function | Optional. As for `find_counterfactual`; it is called at most five times for the whole batch. |
 
 **Returns** `list[pd.DataFrame | None] | dict | None`
 - With `as_dfs=True`: a list with one entry per input instance — a typed `pd.DataFrame` if a counterfactual was found, or `None` if not (a warning is logged for each missing result).

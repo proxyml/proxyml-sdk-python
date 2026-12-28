@@ -155,3 +155,17 @@ def test_non_string_categories_serialise(values):
 def test_get_schema_rejects_date_columns():
     with pytest.raises(ValueError, match="dates"):
         get_schema(pd.DataFrame({"when": pd.to_datetime(["2026-01-01", "2026-01-02"])}))
+
+
+def test_get_schema_refuses_columns_that_look_like_raw_values():
+    df = pd.DataFrame({"email": [f"user{i}@example.com" for i in range(30)]})
+    with pytest.raises(ValueError, match="email"):
+        get_schema(df)
+    assert len(get_schema(df, allow_high_cardinality=["email"]).features[0].valid_categories) == 30
+
+
+def test_drift_summary_refuses_new_raw_values_but_keeps_known_ones():
+    baseline = get_schema(pd.DataFrame({"city": ["a", "b"] * 20}))
+    assert get_schema_like(pd.DataFrame({"city": ["a", "b"] * 20}), baseline).features
+    with pytest.raises(ValueError, match="city"):
+        get_schema_like(pd.DataFrame({"city": [f"town{i}" for i in range(30)]}), baseline)

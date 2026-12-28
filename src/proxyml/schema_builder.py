@@ -29,13 +29,32 @@ def _continuous_feature(s: pd.Series, name: str | None = None, immutable: bool =
     )
 
 
-def _categorical_feature(s: pd.Series, name: str | None = None, immutable: bool = False) -> CategoricalFeature:
+# Every distinct category is written into the schema and uploaded, so a column of names,
+# emails or ids would send raw data off the machine.
+MAX_CATEGORIES = 100
+
+
+def _check_categories(values: list, n_rows: int, name: str) -> None:
+    """Refuse categories that look like raw values rather than a fixed set of labels."""
+    if len(values) > MAX_CATEGORIES or (n_rows >= 20 and len(values) > n_rows / 2):
+        raise ValueError(
+            f"Column '{name}' has {len(values)} distinct values in {n_rows} rows. Category names are "
+            "uploaded with the schema, so this looks like raw data (names, emails, ids, free text). "
+            f"Drop the column, or pass allow_high_cardinality=['{name}'] to upload its values."
+        )
+
+
+def _categorical_feature(
+    s: pd.Series, name: str | None = None, immutable: bool = False, allow_high_cardinality: bool = False,
+) -> CategoricalFeature:
     if is_datetime64_any_dtype(s):
         raise ValueError(
             f"Column '{name or s.name}' holds dates or times, which are not supported: "
             "drop it or convert it to a number first"
         )
     counts = s.value_counts(normalize=True)
+    if not allow_high_cardinality:
+        _check_categories(list(counts.index), int(s.count()), name or s.name)
     return CategoricalFeature(name=name or s.name, immutable=immutable, valid_categories=counts.to_dict())
 
 
@@ -114,7 +133,11 @@ def _array_feature(s: pd.Series, name: str | None = None) -> ArrayFeature:
     return ArrayFeature(name=name, width=mat.shape[1], mean=mean.tolist(), rms_radius=radius)
 
 
-def get_schema(df: pd.DataFrame, immutable_cols: list[str] | None = None) -> FeatureSchema:
+def get_schema(
+    df: pd.DataFrame,
+    immutable_cols: list[str] | None = None,
+    allow_high_cardinality: list[str] | None = None,
+) -> FeatureSchema:
     """
     Generates a data schema for a pandas DataFrame, based on the data types of the columns.
 
@@ -122,6 +145,9 @@ def get_schema(df: pd.DataFrame, immutable_cols: list[str] | None = None) -> Fea
         df (pandas DataFrame): data to characterize
         immutable_cols (list): list of columns to consider immutable. These columns will
             have schema entries, but the surrogate will _not_ use them for inference.
+        allow_high_cardinality (list): text columns whose distinct values may be uploaded
+            even though there are many of them. Without this, such columns raise a
+            ValueError, because category names are part of the schema.
     Returns:
         FeatureSchema. Columns of equal-length numeric vectors (lists, tuples or arrays,
         e.g. embeddings) become immutable ArrayFeatures holding only a summary; they need
@@ -148,7 +174,7 @@ def get_schema(df: pd.DataFrame, immutable_cols: list[str] | None = None) -> Fea
             build = _count_feature if _fits_count(df[col].dropna()) else _continuous_feature
             feature = build(df[col].astype(float) if build is _continuous_feature else df[col], immutable=immutable)
         else:
-            feature = _categorical_feature(df[col], immutable=immutable)
+            feature = _categorical_feature(df[col], immutable=immutable, allow_high_cardinality=col in (allow_high_cardinality or []))
         features.append(feature)
     return FeatureSchema(features=features)
 
@@ -190,7 +216,9 @@ def _frequencies(s: pd.Series) -> dict:
 def _as_observed(s: pd.Series, name: str, nums: pd.Series | None, immutable: bool) -> Feature:
     if nums is not None:
         return _continuous_feature(nums, name=name, immutable=immutable)
-    return CategoricalFeature(name=name, immutable=immutable, valid_categories=_frequencies(s))
+    freq = _frequencies(s)
+    _check_categories(list(freq), len(s), name)
+    return CategoricalFeature(name=name, immutable=immutable, valid_categories=freq)
 
 
 def _summarize_like(base: Feature, s: pd.Series) -> Feature:
@@ -224,6 +252,7 @@ def _summarize_like(base: Feature, s: pd.Series) -> Feature:
         # Keep the baseline's category order and append values it has never seen,
         # so a new category is visible to the comparison.
         extra = [k for k in freq if str(k) not in known]
+        _check_categories(extra, len(s), name)
         categories = [*base.categories, *extra]
         probabilities = [by_text.get(str(c), 0.0) for c in base.categories] + [freq[k] for k in extra]
         return CategoricalOrdinalFeature(name=name, immutable=immutable, categories=categories, probabilities=probabilities)
@@ -232,6 +261,8 @@ def _summarize_like(base: Feature, s: pd.Series) -> Feature:
         # match the baseline's spelling ("True" from a CSV, "true" from get_schema)
         spelled = {str(k).lower(): k for k in getattr(base, "valid_categories", {})}
         freq = {spelled.get(str(k).lower(), k): v for k, v in freq.items()}
+    known_keys = {str(k).lower() for k in getattr(base, "valid_categories", {})}
+    _check_categories([k for k in freq if str(k).lower() not in known_keys], len(s), name)
     return CategoricalFeature(name=name, immutable=immutable, valid_categories=freq)
 
 

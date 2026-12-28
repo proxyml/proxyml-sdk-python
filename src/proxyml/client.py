@@ -10,7 +10,10 @@ import requests
 from pandas.api.types import is_float_dtype, is_integer_dtype
 
 from proxyml.schema_builder import get_schema, get_schema_like
-from proxyml_core.export import SurrogateExport
+from proxyml_core.export import ExportError, SurrogateExport
+from proxyml_core.inference import CONTRIBUTION_NOTE, LocalSurrogate
+from proxyml_core.inputs import InputError, normalize_values
+from proxyml_core.sampling import compute_outlier_score, synthesize_blended_neighbors
 from proxyml_core.schema import FeatureSchema
 
 logger = logging.getLogger(__name__)
@@ -333,6 +336,39 @@ def _cast_column(series: pd.Series, ftype: str) -> pd.Series:
     return series
 
 
+class _LocalResponse:
+    """A locally computed result, shaped like the API response it replaces."""
+    def __init__(self, status_code: int, body: dict | None = None, text: str = ""):
+        self.status_code, self._body, self.text = status_code, body, text
+
+    def json(self) -> dict:
+        return self._body
+
+
+def _blend_locally(n: int, sample: list, schema_name: str, perturbation_scale: float | None) -> _LocalResponse:
+    """Perturb a real row on this machine; only the schema is downloaded."""
+    scale = 0.1 if perturbation_scale is None else perturbation_scale
+    if not 0 < scale <= 1:
+        return _LocalResponse(422, text="perturbation_scale must be greater than 0 and at most 1")
+    schema = fetch_schema(schema_name)
+    if schema is None:
+        return _LocalResponse(404, text=f"Schema '{schema_name}' could not be fetched")
+    features = schema.features
+    try:
+        instance = normalize_values(_strip_arrays(sample), features)
+        rows = synthesize_blended_neighbors(
+            instance=instance, features=features,
+            outlier_score=compute_outlier_score(instance, features), n=n, perturbation_scale=scale,
+        )
+    except (ValueError, TypeError) as e:
+        return _LocalResponse(422, text=str(e))
+    return _LocalResponse(200, {
+        'feature_names': [f.name for f in features],
+        'feature_types': [f.type for f in features],
+        'samples': [[v.item() if hasattr(v, "item") else v for v in row] for row in rows],
+    })
+
+
 def synthesize_data(
     num_points: int = 100,
     sample: list | None = None,
@@ -370,10 +406,7 @@ def synthesize_data(
     if sample is None:
         r = post(endpoint='/synthesize/neighbors', payload={'n': num_points, 'schema_name': schema_name})
     else:
-        payload = {'n': num_points, 'instance': _strip_arrays(sample), 'schema_name': schema_name}
-        if perturbation_scale is not None:
-            payload['perturbation_scale'] = perturbation_scale
-        r = post(endpoint='/synthesize/blended', payload=payload)
+        r = _blend_locally(num_points, sample, schema_name, perturbation_scale)
     if r.status_code == 200:
         payload = r.json()
         names, types = payload['feature_names'], payload['feature_types']
@@ -543,6 +576,46 @@ def export_surrogate(version: str) -> SurrogateExport | None:
     return None
 
 
+# ── local inference ──────────────────────────────────────────────────────────
+# Predict, explain and counterfactual calls run on this machine from the model's
+# export. Only the model is downloaded; the rows you ask about are never sent.
+
+_surrogate_cache: dict[tuple, tuple[LocalSurrogate, str | None]] = {}
+
+
+def _load_surrogate(version: str | None) -> tuple[LocalSurrogate, str | None] | None:
+    """The requested (default: latest) model, ready to score, with its schema warning."""
+    if version is None:
+        listing = list_models(limit=1)
+        if not listing or not listing.get('models'):
+            logger.error("No surrogate model found. Train one first.")
+            return None
+        version = listing['models'][0]['version']
+    key = (_base_url(), os.getenv("PROXYML_API_KEY", ""), version)
+    if key not in _surrogate_cache:
+        export = export_surrogate(version)
+        if export is None:
+            return None
+        try:
+            _surrogate_cache[key] = (LocalSurrogate(export), export.schema_warning)
+        except ExportError as e:
+            logger.error("Cannot run model %s locally: %s", version, e)
+            return None
+    return _surrogate_cache[key]
+
+
+def _run_locally(what: str, version: str | None, call) -> Any:
+    """call(model, schema_warning) on the local model; None (logged) if that is not possible."""
+    loaded = _load_surrogate(version)
+    if loaded is None:
+        return None
+    try:
+        return call(*loaded)
+    except (InputError, ExportError, ValueError, TypeError) as e:
+        logger.error("%s failed: %s", what, e)
+        return None
+
+
 def predict(sample: list, version: str | None = None) -> Any:
     """
     Calls a surrogate model to make a single prediction.
@@ -553,18 +626,17 @@ def predict(sample: list, version: str | None = None) -> Any:
     Returns:
         JSON object denoting result of the surrogate prediction, or None if an error occurred.
     """
-    payload = {'inputs': _strip_arrays(sample)}
-    if version is not None:
-        payload['version'] = version
-    r = post(endpoint='/surrogate/predict', payload=payload)
-    if r.status_code == 200:
-        return r.json()
-    logger.error(
-        "Surrogate prediction failed with status %s: %s",
-        r.status_code,
-        r.text
-    )
-    return None
+    def call(model, schema_warning):
+        predictions, probabilities = model.predict_rows([_strip_arrays(sample)])
+        return {
+            'prediction': predictions[0],
+            'model_version': model.model_version,
+            'probabilities': None if probabilities is None else probabilities[0],
+            'schema_warning': schema_warning,
+            'usage': None,
+        }
+
+    return _run_locally("Surrogate prediction", version, call)
 
 
 def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_scale: float = 0.1, version: str | None = None, as_df: bool = True) -> Any:
@@ -582,33 +654,30 @@ def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_s
     Returns:
         JSON counterfactual if as_df=False, pandas DataFrame if as_df=True, None if an error occurred.
     """
-    payload = {
-        'instance': _strip_arrays(sample),
-        'target_label': target,
-        'n_neighbors': n_neighbors,
-        'perturbation_scale': perturbation_scale,
-    }
-    if version is not None:
-        payload['version'] = version
-    r = post(endpoint='/explain/counterfactual', payload=payload)
-    if r.status_code == 200:
-        response = r.json()
-        # array slots come back null; the counterfactual holds them fixed at the sample's value
-        response['counterfactual'] = _restore_arrays(response['counterfactual'], sample)
-        if as_df:
-            if response['counterfactual'] is None:
-                logger.warning("No counterfactual found: %s", response.get('warning'))
-                return None
-            if response.get('warning'):
-                logger.warning("Counterfactual warning: %s", response['warning'])
-            return _frame_from_row(response['counterfactual'], response['feature_names'], response['feature_types'])
+    def call(model, schema_warning):
+        found = model.counterfactuals([_strip_arrays(sample)], target, n_neighbors, perturbation_scale)[0]
+        return {
+            # array slots are null; the counterfactual holds them fixed at the sample's value
+            'counterfactual': _restore_arrays(found['counterfactual'], sample),
+            'feature_names': model.feature_names,
+            'feature_types': [f.type for f in model.features],
+            'outlier_score': found['outlier_score'],
+            'task': model.task,
+            'target_label': target,
+            'warning': found['warning'],
+            'schema_warning': schema_warning,
+            'usage': None,
+        }
+
+    response = _run_locally("Counterfactual", version, call)
+    if response is None or not as_df:
         return response
-    logger.error(
-        "Counterfactual failed with status %s: %s",
-        r.status_code,
-        r.text
-    )
-    return None
+    if response['counterfactual'] is None:
+        logger.warning("No counterfactual found: %s", response.get('warning'))
+        return None
+    if response.get('warning'):
+        logger.warning("Counterfactual warning: %s", response['warning'])
+    return _frame_from_row(response['counterfactual'], response['feature_names'], response['feature_types'])
 
 
 def interpret_counterfactual(
@@ -669,18 +738,17 @@ def predict_batch(samples: list[list], version: str | None = None) -> Any:
     Returns:
         JSON object denoting result of the surrogate prediction, or None if an error occurred.
     """
-    payload = {'inputs': _strip_rows(samples)}
-    if version is not None:
-        payload['version'] = version
-    r = post(endpoint='/surrogate/predict/batch', payload=payload)
-    if r.status_code == 200:
-        return r.json()
-    logger.error(
-        "Batch prediction failed with status %s: %s",
-        r.status_code,
-        r.text,
-    )
-    return None
+    def call(model, schema_warning):
+        predictions, probabilities = model.predict_rows(_strip_rows(samples))
+        return {
+            'predictions': predictions,
+            'model_version': model.model_version,
+            'probabilities': probabilities,
+            'schema_warning': schema_warning,
+            'usage': None,
+        }
+
+    return _run_locally("Batch prediction", version, call)
 
 
 def find_counterfactuals(
@@ -704,42 +772,36 @@ def find_counterfactuals(
         as_df (bool): if True, return the counterfactual as a dataframe. If False, returns JSON object.
     Returns:
         JSON counterfactuals if as_df=False, pandas DataFrame if as_df=True, None if an error occurred.
-    """    
-    payload = {
-        'instances': _strip_rows(samples),
-        'target_label': target,
-        'n_neighbors': n_neighbors,
-        'perturbation_scale': perturbation_scale,
-    }
-    if version is not None:
-        payload['version'] = version
-    r = post(endpoint='/explain/counterfactual/batch', payload=payload)
-    if r.status_code == 200:
-        data = r.json()
-        if as_dfs:
-            feature_names = data['feature_names']
-            feature_types = data['feature_types']
-            results = []
-            for item, original in zip(data['results'], samples):
-                if item['counterfactual'] is None:
-                    if item.get('warning'):
-                        logger.warning("No counterfactual found: %s", item['warning'])
-                    results.append(None)
-                else:
-                    if item.get('warning'):
-                        logger.warning("Counterfactual warning: %s", item['warning'])
-                    row = _restore_arrays(item['counterfactual'], original)
-                    results.append(_frame_from_row(row, feature_names, feature_types))
-            return results
-        for item, original in zip(data['results'], samples):
+    """
+    def call(model, schema_warning):
+        results = model.counterfactuals(_strip_rows(samples), target, n_neighbors, perturbation_scale)
+        for item, original in zip(results, samples):
             item['counterfactual'] = _restore_arrays(item['counterfactual'], original)
+        return {
+            'results': results,
+            'feature_names': model.feature_names,
+            'feature_types': [f.type for f in model.features],
+            'task': model.task,
+            'target_label': target,
+            'model_version': model.model_version,
+            'schema_warning': schema_warning,
+            'usage': None,
+        }
+
+    data = _run_locally("Batch counterfactual", version, call)
+    if data is None or not as_dfs:
         return data
-    logger.error(
-        "Batch counterfactual failed with status %s: %s",
-        r.status_code,
-        r.text,
-    )
-    return None
+    results = []
+    for item in data['results']:
+        if item['counterfactual'] is None:
+            if item.get('warning'):
+                logger.warning("No counterfactual found: %s", item['warning'])
+            results.append(None)
+            continue
+        if item.get('warning'):
+            logger.warning("Counterfactual warning: %s", item['warning'])
+        results.append(_frame_from_row(item['counterfactual'], data['feature_names'], data['feature_types']))
+    return results
 
 
 def get_model_summary(version: str | None = None) -> Any:
@@ -903,18 +965,17 @@ def explain_local_batch(instances: list[list], version: str | None = None) -> di
         Dict with ``results`` (one contribution entry per instance), ``model_version``,
         ``task``, and ``schema_warning``, or None on failure.
     """
-    payload: dict = {"instances": _strip_rows(instances)}
-    if version is not None:
-        payload["version"] = version
-    r = post(endpoint="/explain/local/batch", payload=payload)
-    if r.status_code == 200:
-        return r.json()
-    logger.error(
-        "Batch local explanation failed with status %s: %s",
-        r.status_code,
-        r.text,
-    )
-    return None
+    def call(model, schema_warning):
+        return {
+            'results': model.explain_rows(_strip_rows(instances)),
+            'model_version': model.model_version,
+            'task': model.task,
+            'schema_warning': schema_warning,
+            'usage': None,
+            'note': CONTRIBUTION_NOTE,
+        }
+
+    return _run_locally("Batch local explanation", version, call)
 
 
 def explain_local(instance: list, version: str | None = None) -> dict | None:
@@ -924,18 +985,17 @@ def explain_local(instance: list, version: str | None = None) -> dict | None:
     abs_contribution descending), ``intercept``, optional ``probabilities``
     (classification), and optional ``per_class_contributions`` (multiclass).
     """
-    payload: dict = {"instance": _strip_arrays(instance)}
-    if version is not None:
-        payload["version"] = version
-    r = post(endpoint="/explain/local", payload=payload)
-    if r.status_code == 200:
-        return r.json()
-    logger.error(
-        "Local explanation failed with status %s: %s",
-        r.status_code,
-        r.text,
-    )
-    return None
+    def call(model, schema_warning):
+        return {
+            **model.explain_rows([_strip_arrays(instance)])[0],
+            'model_version': model.model_version,
+            'task': model.task,
+            'schema_warning': schema_warning,
+            'usage': None,
+            'note': CONTRIBUTION_NOTE,
+        }
+
+    return _run_locally("Local explanation", version, call)
 
 
 def update_model(version: str, name: str | None = ..., comments: str | None = ...) -> dict | None:

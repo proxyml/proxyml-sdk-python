@@ -140,19 +140,6 @@ def test_train_auto_surrogate_uploads_summary_only(mock_post):
     assert len(payload["samples"]) == N
 
 
-@patch("proxyml.client.post")
-def test_predict_and_explain_null_arrays(mock_post):
-    mock_post.return_value = _resp({"ok": 1})
-    predict(SAMPLE)
-    assert mock_post.call_args.kwargs["payload"]["inputs"] == CLEAN
-    predict_batch([SAMPLE, SAMPLE])
-    assert mock_post.call_args.kwargs["payload"]["inputs"] == [CLEAN, CLEAN]
-    explain_local(SAMPLE)
-    assert mock_post.call_args.kwargs["payload"]["instance"] == CLEAN
-    explain_local_batch([SAMPLE, np.array([1, 2], dtype=object).tolist()])
-    assert mock_post.call_args.kwargs["payload"]["instances"][0] == CLEAN
-
-
 # ── results get the local array back ─────────────────────────────────────────
 
 CF_BODY = {
@@ -160,31 +147,6 @@ CF_BODY = {
     "feature_types": ["continuous", "array", "count"], "outlier_score": 0.0,
     "task": "classification", "target_label": 1, "warning": None,
 }
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactual_restores_array(mock_post):
-    mock_post.return_value = _resp(dict(CF_BODY))
-    df = find_counterfactual(SAMPLE, target=1)
-    assert mock_post.call_args.kwargs["payload"]["instance"] == CLEAN
-    assert df.loc[0, "age"] == 55.0 and df.loc[0, "visits"] == 7
-    np.testing.assert_allclose(df.loc[0, "emb"], [0.11, 0.22, 0.33])
-    raw = find_counterfactual(SAMPLE, target=1, as_df=False)
-    assert raw["counterfactual"] == [55.0, [0.11, 0.22, 0.33], 7]
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactuals_restores_per_item(mock_post):
-    other = [60.0, [9.0, 8.0, 7.0], 1]
-    body = {
-        "results": [{"counterfactual": [55.0, None, 7], "warning": None}, {"counterfactual": None, "warning": "none"}],
-        "feature_names": CF_BODY["feature_names"], "feature_types": CF_BODY["feature_types"],
-    }
-    mock_post.return_value = _resp(body)
-    dfs = find_counterfactuals([SAMPLE, other], target=1)
-    assert mock_post.call_args.kwargs["payload"]["instances"] == [CLEAN, [60.0, None, 1]]
-    np.testing.assert_allclose(dfs[0].loc[0, "emb"], [0.11, 0.22, 0.33])
-    assert dfs[1] is None
 
 
 SYN = {
@@ -196,26 +158,6 @@ SYN = {
 def _syn(**kw):
     import copy
     return _resp(copy.deepcopy(SYN))
-
-
-@patch("proxyml.client.post")
-def test_synthesize_with_sample_carries_the_samples_array(mock_post):
-    mock_post.return_value = _syn()
-    df = synthesize_data(3, sample=SAMPLE, schema_name="s")
-    assert mock_post.call_args.kwargs["payload"]["instance"] == CLEAN
-    for v in df["emb"]:
-        np.testing.assert_allclose(v, [0.11, 0.22, 0.33])
-    raw = synthesize_data(3, sample=SAMPLE, as_df=False, schema_name="s")
-    assert all(row[1] == [0.11, 0.22, 0.33] for row in raw["samples"])
-
-
-@patch("proxyml.client.post")
-def test_synthesize_with_sample_sends_perturbation_scale_only_when_given(mock_post):
-    mock_post.return_value = _syn()
-    synthesize_data(3, sample=SAMPLE, schema_name="s")
-    assert "perturbation_scale" not in mock_post.call_args.kwargs["payload"]
-    synthesize_data(3, sample=SAMPLE, schema_name="s", perturbation_scale=0.5)
-    assert mock_post.call_args.kwargs["payload"]["perturbation_scale"] == 0.5
 
 
 def test_synthesize_perturbation_scale_without_sample_is_an_error():
@@ -241,3 +183,45 @@ def test_synthesize_global_without_source_leaves_none_and_warns(mock_post, caplo
         df = synthesize_data(3, schema_name="s")
     assert df["emb"].isna().all()
     assert "array_source" in caplog.text
+
+
+# ── local inference: array values are skipped, and put back in results ───────
+
+LOCAL_SCHEMA = [
+    {"type": "continuous", "name": "age", "mean": 40.0, "std": 5.0, "min": 20.0, "max": 60.0},
+    {"type": "array", "name": "emb", "width": 3, "mean": [0.1, 0.2, 0.3], "rms_radius": 1.0},
+    {"type": "count", "name": "visits", "lambda": 3.0, "max": 12},
+]
+LOCAL_EXPORT = {
+    "task": "classification", "classes": ["0", "1"], "intercept": 0.0, "version": "v1",
+    "features": [
+        {"name": "age", "type": "continuous", "scaler_mean": 40.0, "scaler_scale": 5.0, "coefficient": 3.0},
+        {"name": "visits", "type": "count", "scaler_mean": 1.0, "scaler_scale": 1.0, "coefficient": 0.1},
+    ],
+    "schema_definition": LOCAL_SCHEMA,
+}
+
+
+def _local_model():
+    from proxyml_core.export import SurrogateExport
+    from proxyml_core.inference import LocalSurrogate
+    return LocalSurrogate(SurrogateExport.from_dict(LOCAL_EXPORT)), None
+
+
+def test_counterfactuals_put_the_local_array_back():
+    with patch("proxyml.client._load_surrogate", return_value=_local_model()), patch("proxyml.client.post") as post:
+        assert predict(SAMPLE)["prediction"] in (0, 1)
+        raw = find_counterfactual(SAMPLE, target=1, perturbation_scale=1.0, as_df=False)
+        np.testing.assert_allclose(raw["counterfactual"][1], [0.11, 0.22, 0.33])
+        frames = find_counterfactuals([SAMPLE], target=1, perturbation_scale=1.0)
+        np.testing.assert_allclose(frames[0].loc[0, "emb"], [0.11, 0.22, 0.33])
+    post.assert_not_called()
+
+
+def test_synthesize_with_sample_carries_the_samples_array():
+    schema = FeatureSchema.from_dict({"features": LOCAL_SCHEMA})
+    with patch("proxyml.client.fetch_schema", return_value=schema), patch("proxyml.client.post") as post:
+        df = synthesize_data(5, sample=SAMPLE, schema_name="s")
+    for v in df["emb"]:
+        np.testing.assert_allclose(v, [0.11, 0.22, 0.33])
+    post.assert_not_called()

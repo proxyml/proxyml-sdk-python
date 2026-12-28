@@ -291,32 +291,6 @@ def test_delete_schema_not_found(mock_del):
 
 
 @patch("proxyml.client.post")
-def test_predict_success(mock_post):
-    mock_post.return_value = _mock_response(200, {"prediction": 1, "probability": 0.9})
-    result = predict(sample=[1.0, 2.0, 3.0], version=None)
-    assert result == {"prediction": 1, "probability": 0.9}
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["inputs"] == [1.0, 2.0, 3.0]
-    assert "version" not in payload
-
-
-@patch("proxyml.client.post")
-def test_predict_with_version(mock_post):
-    mock_post.return_value = _mock_response(200, {"prediction": 0})
-    uid = "550e8400-e29b-41d4-a716-446655440000"
-    predict(sample=[1.0, 2.0], version=uid)
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["version"] == uid
-
-
-@patch("proxyml.client.post")
-def test_predict_failure_returns_none(mock_post):
-    mock_post.return_value = _mock_response(422, {"detail": "bad input"})
-    result = predict(sample=[1.0, 2.0], version=None)
-    assert result is None
-
-
-@patch("proxyml.client.post")
 def test_synthesize_data_no_sample(mock_post):
     mock_post.return_value = _mock_response(200, {
         "samples": [[1.0, "true"], [2.5, "false"]],
@@ -505,34 +479,6 @@ def test_delete_model_not_found(mock_delete):
 # predict_batch
 # ---------------------------------------------------------------------------
 
-@patch("proxyml.client.post")
-def test_predict_batch_success(mock_post):
-    mock_post.return_value = _mock_response(200, {
-        "predictions": [0.74, 0.31],
-        "model_version": "surrogate-abc-regression",
-    })
-    result = predict_batch(samples=[[1.0, 2.0], [3.0, 4.0]])
-    assert result["predictions"] == [0.74, 0.31]
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["inputs"] == [[1.0, 2.0], [3.0, 4.0]]
-    assert "version" not in payload
-
-
-@patch("proxyml.client.post")
-def test_predict_batch_with_version(mock_post):
-    mock_post.return_value = _mock_response(200, {"predictions": [1], "model_version": "surrogate-abc-classification"})
-    uid = "550e8400-e29b-41d4-a716-446655440000"
-    predict_batch(samples=[[1.0]], version=uid)
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["version"] == uid
-
-
-@patch("proxyml.client.post")
-def test_predict_batch_failure_returns_none(mock_post):
-    mock_post.return_value = _mock_response(422, {"detail": "bad input"})
-    assert predict_batch(samples=[[1.0, 2.0]]) is None
-
-
 # ---------------------------------------------------------------------------
 # find_counterfactuals
 # ---------------------------------------------------------------------------
@@ -548,45 +494,6 @@ _BATCH_CF_RESPONSE = {
     "target_label": "high",
     "model_version": "surrogate-abc-classification",
 }
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactuals_as_df(mock_post):
-    mock_post.return_value = _mock_response(200, _BATCH_CF_RESPONSE)
-    results = find_counterfactuals(samples=[[1.0, "no"], [2.0, "no"]], target="high")
-    assert len(results) == 2
-    assert isinstance(results[0], pd.DataFrame)
-    assert results[0]["f_cont"].iloc[0] == 1.5
-    assert results[1] is None  # no counterfactual for second instance
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactuals_raw(mock_post):
-    mock_post.return_value = _mock_response(200, _BATCH_CF_RESPONSE)
-    result = find_counterfactuals(samples=[[1.0, "no"]], target="high", as_dfs=False)
-    assert result == _BATCH_CF_RESPONSE
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactuals_payload(mock_post):
-    mock_post.return_value = _mock_response(200, _BATCH_CF_RESPONSE)
-    uid = "550e8400-e29b-41d4-a716-446655440000"
-    find_counterfactuals(
-        samples=[[1.0, "no"]], target="high",
-        n_neighbors=500, perturbation_scale=0.2, version=uid, as_dfs=False,
-    )
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["instances"] == [[1.0, "no"]]
-    assert payload["target_label"] == "high"
-    assert payload["n_neighbors"] == 500
-    assert payload["perturbation_scale"] == 0.2
-    assert payload["version"] == uid
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactuals_failure_returns_none(mock_post):
-    mock_post.return_value = _mock_response(404, {"detail": "no surrogate"})
-    assert find_counterfactuals(samples=[[1.0]], target="high") is None
 
 
 # ---------------------------------------------------------------------------
@@ -797,59 +704,6 @@ _CF_RESPONSE_NONE = {
 }
 
 
-@patch("proxyml.client.post")
-def test_find_counterfactual_as_df(mock_post):
-    mock_post.return_value = _mock_response(200, _CF_RESPONSE)
-    result = find_counterfactual(sample=[1.0, "no"], target="high")
-    assert isinstance(result, pd.DataFrame)
-    assert list(result.columns) == ["f_cont", "f_cat"]
-    assert result["f_cont"].iloc[0] == 1.5
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactual_raw(mock_post):
-    mock_post.return_value = _mock_response(200, _CF_RESPONSE)
-    result = find_counterfactual(sample=[1.0, "no"], target="high", as_df=False)
-    assert result == _CF_RESPONSE
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactual_none_returns_none(mock_post):
-    mock_post.return_value = _mock_response(200, _CF_RESPONSE_NONE)
-    result = find_counterfactual(sample=[1.0, "no"], target="high")
-    assert result is None
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactual_payload(mock_post):
-    mock_post.return_value = _mock_response(200, _CF_RESPONSE)
-    uid = "550e8400-e29b-41d4-a716-446655440000"
-    find_counterfactual(
-        sample=[1.0, "no"], target="high",
-        n_neighbors=500, perturbation_scale=0.2, version=uid,
-    )
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["instance"] == [1.0, "no"]
-    assert payload["target_label"] == "high"
-    assert payload["n_neighbors"] == 500
-    assert payload["perturbation_scale"] == 0.2
-    assert payload["version"] == uid
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactual_no_version_in_payload(mock_post):
-    mock_post.return_value = _mock_response(200, _CF_RESPONSE)
-    find_counterfactual(sample=[1.0, "no"], target="high")
-    payload = mock_post.call_args.kwargs["payload"]
-    assert "version" not in payload
-
-
-@patch("proxyml.client.post")
-def test_find_counterfactual_failure_returns_none(mock_post):
-    mock_post.return_value = _mock_response(404, {"detail": "no surrogate"})
-    assert find_counterfactual(sample=[1.0, "no"], target="high") is None
-
-
 # ---------------------------------------------------------------------------
 # get_feature_importances
 # ---------------------------------------------------------------------------
@@ -929,31 +783,6 @@ _EXPLAIN_LOCAL_RESPONSE = {
 }
 
 
-@patch("proxyml.client.post")
-def test_explain_local_success(mock_post):
-    mock_post.return_value = _mock_response(200, _EXPLAIN_LOCAL_RESPONSE)
-    result = explain_local(instance=[1.0, 2.0])
-    assert result == _EXPLAIN_LOCAL_RESPONSE
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["instance"] == [1.0, 2.0]
-    assert "version" not in payload
-
-
-@patch("proxyml.client.post")
-def test_explain_local_with_version(mock_post):
-    mock_post.return_value = _mock_response(200, _EXPLAIN_LOCAL_RESPONSE)
-    uid = "550e8400-e29b-41d4-a716-446655440000"
-    explain_local(instance=[1.0, 2.0], version=uid)
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["version"] == uid
-
-
-@patch("proxyml.client.post")
-def test_explain_local_failure_returns_none(mock_post):
-    mock_post.return_value = _mock_response(422, {"detail": "bad input"})
-    assert explain_local(instance=[1.0, 2.0]) is None
-
-
 # ---------------------------------------------------------------------------
 # explain_local_batch
 # ---------------------------------------------------------------------------
@@ -964,32 +793,6 @@ _EXPLAIN_LOCAL_BATCH_RESPONSE = {
     "task": "regression",
     "schema_warning": None,
 }
-
-
-@patch("proxyml.client.post")
-def test_explain_local_batch_success(mock_post):
-    mock_post.return_value = _mock_response(200, _EXPLAIN_LOCAL_BATCH_RESPONSE)
-    instances = [[1.0, 2.0], [3.0, 4.0]]
-    result = explain_local_batch(instances=instances)
-    assert result == _EXPLAIN_LOCAL_BATCH_RESPONSE
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["instances"] == instances
-    assert "version" not in payload
-
-
-@patch("proxyml.client.post")
-def test_explain_local_batch_with_version(mock_post):
-    mock_post.return_value = _mock_response(200, _EXPLAIN_LOCAL_BATCH_RESPONSE)
-    uid = "550e8400-e29b-41d4-a716-446655440000"
-    explain_local_batch(instances=[[1.0, 2.0]], version=uid)
-    payload = mock_post.call_args.kwargs["payload"]
-    assert payload["version"] == uid
-
-
-@patch("proxyml.client.post")
-def test_explain_local_batch_failure_returns_none(mock_post):
-    mock_post.return_value = _mock_response(422, {"detail": "bad input"})
-    assert explain_local_batch(instances=[[1.0, 2.0]]) is None
 
 
 # ---------------------------------------------------------------------------
@@ -1287,16 +1090,3 @@ def test_delete_drift_check(mock_delete):
     assert delete_drift_check("m1", "s1") is False
 
 
-@pytest.mark.parametrize("batch", [False, True])
-@patch("proxyml.client.post")
-def test_counterfactual_warning_logged_when_result_returned(mock_post, batch, caplog):
-    item = {"counterfactual": [1.5, "yes"], "warning": "search was widened"}
-    names = {"feature_names": ["x", "flag"], "feature_types": ["numeric_continuous", "categorical_nominal"]}
-    body = {"results": [item], **names} if batch else {**item, **names}
-    mock_post.return_value = MagicMock(status_code=200, json=lambda: body)
-    if batch:
-        result = find_counterfactuals([[1.0, "no"]], target="good")[0]
-    else:
-        result = find_counterfactual([1.0, "no"], target="good")
-    assert result is not None
-    assert "Counterfactual warning: search was widened" in caplog.text

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `get_schema` typed every integer column as a count, which is synthesized far too narrow for amounts, durations and the like. Integers spread much wider than a count, or negative, are now continuous. Regenerate the schema and retrain affected models.
+- Uploading a schema with boolean or categorical-number columns crashed. Requires `proxyml-core>=0.4.2`.
+- Date columns now raise a clear `ValueError`.
+- `post_challenger_comment` looks through all pages of PR comments.
+
 ## [0.15.2] - 2026-12-28
 
 ### Fixed

@@ -2,7 +2,7 @@ import logging
 
 import numpy as np
 import pandas as pd
-from pandas.api.types import is_float_dtype, is_integer_dtype
+from pandas.api.types import is_datetime64_any_dtype, is_float_dtype, is_integer_dtype
 
 from proxyml_core.schema import (
     ArrayFeature,
@@ -30,8 +30,24 @@ def _continuous_feature(s: pd.Series, name: str | None = None, immutable: bool =
 
 
 def _categorical_feature(s: pd.Series, name: str | None = None, immutable: bool = False) -> CategoricalFeature:
+    if is_datetime64_any_dtype(s):
+        raise ValueError(
+            f"Column '{name or s.name}' holds dates or times, which are not supported: "
+            "drop it or convert it to a number first"
+        )
     counts = s.value_counts(normalize=True)
     return CategoricalFeature(name=name or s.name, immutable=immutable, valid_categories=counts.to_dict())
+
+
+def _fits_count(nums: pd.Series) -> bool:
+    """Whether integers look like counts, which are synthesized as Poisson (spread = sqrt of mean).
+
+    Wide or negative integers (amounts, durations) would be synthesized far too
+    narrow or not at all, so they are treated as continuous.
+    """
+    if (nums < 0).any():
+        return False
+    return len(nums) < 2 or nums.var() <= 2 * nums.mean()
 
 
 def _count_feature(s: pd.Series, name: str | None = None, immutable: bool = False) -> CountFeature:
@@ -109,7 +125,7 @@ def get_schema(df: pd.DataFrame, immutable_cols: list[str] | None = None) -> Fea
     Returns:
         FeatureSchema. Columns of equal-length numeric vectors (lists, tuples or arrays,
         e.g. embeddings) become immutable ArrayFeatures holding only a summary; they need
-        at least 50 rows. Review and adjust as needed — integer columns default to count
+        at least 50 rows. Review and adjust as needed — small non-negative integers become count, wide or negative ones continuous
         type; consider categorical_ordinal for ordered categories like ratings or
         class labels.
     """
@@ -129,7 +145,8 @@ def get_schema(df: pd.DataFrame, immutable_cols: list[str] | None = None) -> Fea
         elif df[col].dtype == bool:
             feature = _categorical_feature(df[col], immutable=immutable)
         elif is_integer_dtype(df[col]):
-            feature = _count_feature(df[col], immutable=immutable)
+            build = _count_feature if _fits_count(df[col].dropna()) else _continuous_feature
+            feature = build(df[col].astype(float) if build is _continuous_feature else df[col], immutable=immutable)
         else:
             feature = _categorical_feature(df[col], immutable=immutable)
         features.append(feature)
@@ -210,7 +227,12 @@ def _summarize_like(base: Feature, s: pd.Series) -> Feature:
         categories = [*base.categories, *extra]
         probabilities = [by_text.get(str(c), 0.0) for c in base.categories] + [freq[k] for k in extra]
         return CategoricalOrdinalFeature(name=name, immutable=immutable, categories=categories, probabilities=probabilities)
-    return CategoricalFeature(name=name, immutable=immutable, valid_categories=_frequencies(s))
+    freq = _frequencies(s)
+    if s.dtype == bool:
+        # match the baseline's spelling ("True" from a CSV, "true" from get_schema)
+        spelled = {str(k).lower(): k for k in getattr(base, "valid_categories", {})}
+        freq = {spelled.get(str(k).lower(), k): v for k, v in freq.items()}
+    return CategoricalFeature(name=name, immutable=immutable, valid_categories=freq)
 
 
 def get_schema_like(df: pd.DataFrame, baseline: FeatureSchema) -> FeatureSchema:

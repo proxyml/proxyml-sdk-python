@@ -87,12 +87,17 @@ def _resolve_pr_number(pr_number: int | None) -> int:
 def _find_existing_comment(repo: str, pr_number: int, headers: dict) -> int | None:
     """Look for a prior challenger comment on this PR, so re-runs edit it instead of piling up."""
     url = f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments"
-    r = requests.get(url, headers=headers, timeout=_TIMEOUT)
-    r.raise_for_status()
-    for comment in r.json():
-        if _COMMENT_MARKER in comment.get("body", ""):
-            return comment["id"]
-    return None
+    page = 1
+    while True:
+        r = requests.get(url, headers=headers, params={"per_page": 100, "page": page}, timeout=_TIMEOUT)
+        r.raise_for_status()
+        comments = r.json()
+        for comment in comments:
+            if _COMMENT_MARKER in comment.get("body", ""):
+                return comment["id"]
+        if len(comments) < 100:
+            return None
+        page += 1
 
 
 def post_challenger_comment(

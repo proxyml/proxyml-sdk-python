@@ -1,4 +1,6 @@
 import numpy as np
+import pytest
+import orjson
 import pandas as pd
 
 from proxyml.schema_builder import get_schema, get_schema_like
@@ -132,3 +134,24 @@ def test_get_schema_like_removes_the_false_type_change_from_a_real_comparison():
     aligned = compare_schemas(base, get_schema_like(df, base), len(df)).to_dict()
     assert inferred["summary"]["type_changed"] == 2
     assert aligned["summary"]["type_changed"] == 0
+
+
+def test_get_schema_types_wide_or_negative_integers_as_continuous():
+    df = pd.DataFrame({
+        "amount": [250, 1800, 9000, 3200, 15000, 700],
+        "delta": [-1, 0, 1, 2, -2, 0],
+        "visits": [1, 2, 3, 2, 1, 4],
+    })
+    types = {f.name: f.type for f in get_schema(df).features}
+    assert types == {"amount": "continuous", "delta": "continuous", "visits": "count"}
+
+
+@pytest.mark.parametrize("values", [[True, False, True], pd.Series([1, 2, 1], dtype="category")])
+def test_non_string_categories_serialise(values):
+    wire = orjson.dumps(get_schema(pd.DataFrame({"c": values})).to_dict())
+    assert all(isinstance(k, str) for k in orjson.loads(wire)["features"][0]["valid_categories"])
+
+
+def test_get_schema_rejects_date_columns():
+    with pytest.raises(ValueError, match="dates"):
+        get_schema(pd.DataFrame({"when": pd.to_datetime(["2026-01-01", "2026-01-02"])}))

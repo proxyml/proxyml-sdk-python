@@ -30,7 +30,7 @@ Infer a ProxyML schema from a pandas DataFrame.
 **Notes**
 - Float columns → `ContinuousFeature` (mean, std, min, max)
 - Bool columns → `CategoricalFeature` (true/false frequencies)
-- Integer columns → `CountFeature` (Poisson lambda, max). Construct a `CategoricalOrdinalFeature`/`NumericOrdinalFeature` manually for ordered categories.
+- Small non-negative integer columns that look like counts (variance at most twice the mean) → `CountFeature` (Poisson lambda, max); wide or negative ones → `ContinuousFeature`. Construct a `CategoricalOrdinalFeature`/`NumericOrdinalFeature` manually for ordered categories.
 - Object/string columns → `CategoricalFeature` (category frequencies)
 
 Review and adjust the returned schema before uploading if needed — e.g. `schema.features[0].immutable = True`.

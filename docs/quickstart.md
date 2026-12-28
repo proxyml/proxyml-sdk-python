@@ -27,8 +27,8 @@ schema = get_schema(df, immutable_cols=["age", "gender"])
 
 # Review and adjust before uploading — get_schema() returns a FeatureSchema;
 # schema.features is a list of typed Feature objects (ContinuousFeature,
-# CategoricalFeature, CountFeature, ...). Integer columns default to
-# CountFeature — swap in a CategoricalOrdinalFeature/NumericOrdinalFeature
+# CategoricalFeature, CountFeature, ...). Small non-negative integers
+# become CountFeature, wider ones ContinuousFeature — swap in a CategoricalOrdinalFeature/NumericOrdinalFeature
 # for ordered categories like ratings or class labels.
 print(schema)
 

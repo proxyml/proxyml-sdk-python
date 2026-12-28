@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `predict`, `predict_batch`, `explain_local`, `explain_local_batch`, `find_counterfactual(s)` and
   `synthesize_data(sample=...)` run locally from the downloaded model or schema. The rows you pass are not sent.
   Numeric-looking class labels are returned as numbers.
+- Counterfactuals are solved directly from the model instead of searched for by sampling: repeatable, much faster,
+  and aimed past the boundary. `n_neighbors` and `perturbation_scale` are ignored.
 - Text columns with many distinct values are refused by `get_schema` unless named in `allow_high_cardinality`.
 
 ### Fixed

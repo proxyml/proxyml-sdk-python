@@ -505,7 +505,7 @@ See [`examples/ci_challenger_example.py`](../examples/ci_challenger_example.py) 
 
 ### `find_counterfactual(sample, target, n_neighbors=10000, perturbation_scale=0.1, version=None, as_df=True)`
 
-Search for a minimal-change counterfactual that achieves a target prediction.
+Find a minimal-change counterfactual that achieves a target prediction. It is solved directly from the surrogate on your machine: repeatable, and for classification aimed 1 logit past the boundary (less if that is out of reach) so that it is more likely to flip your own model. Always check it against that model. It can differ from what the REST API's search returns.
 
 **Parameters**
 
@@ -513,8 +513,7 @@ Search for a minimal-change counterfactual that achieves a target prediction.
 |---|---|---|
 | `sample` | `list` | The input instance to explain. |
 | `target` | | The desired prediction label or value. For regression, pass a `float` (point target) or `[min, max]` range. |
-| `n_neighbors` | `int` | Number of perturbations to evaluate during search. Higher values increase coverage. Default `10000`. |
-| `perturbation_scale` | `float` | Controls how far perturbations stray from the original instance. Default `0.1`. |
+| `n_neighbors`, `perturbation_scale` | | Ignored; accepted so existing calls keep working. |
 | `version` | `str \| None` | Surrogate version UUID. `None` uses the latest version. |
 | `as_df` | `bool` | If `True` (default), returns a `pd.DataFrame`. If `False`, returns the raw API response dict. |
 
@@ -528,7 +527,7 @@ Immutable columns (set in the schema) are excluded from the counterfactual searc
 
 ### `find_counterfactuals(samples, target, n_neighbors=10000, perturbation_scale=0.1, version=None, as_dfs=True)`
 
-Search for counterfactuals for multiple instances in a single API call.
+Find counterfactuals for multiple instances, locally, as `find_counterfactual` does.
 
 **Parameters**
 
@@ -536,8 +535,7 @@ Search for counterfactuals for multiple instances in a single API call.
 |---|---|---|
 | `samples` | `list[list]` | List of input feature vectors (one per row). |
 | `target` | | The desired prediction label or value, applied to all instances. For regression, pass a `float` or `[min, max]` range. |
-| `n_neighbors` | `int` | Number of perturbations per instance. Default `10000`. |
-| `perturbation_scale` | `float` | Controls perturbation range. Default `0.1`. |
+| `n_neighbors`, `perturbation_scale` | | Ignored; accepted so existing calls keep working. |
 | `version` | `str \| None` | Surrogate version UUID. `None` uses the latest version. |
 | `as_dfs` | `bool` | If `True` (default), returns a list of results. If `False`, returns the raw API response dict. |
 

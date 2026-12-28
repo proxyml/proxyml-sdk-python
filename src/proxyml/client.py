@@ -13,7 +13,7 @@ from proxyml.schema_builder import get_schema, get_schema_like
 from proxyml_core.export import ExportError, SurrogateExport
 from proxyml_core.inference import CONTRIBUTION_NOTE, LocalSurrogate
 from proxyml_core.inputs import InputError, normalize_values
-from proxyml_core.sampling import compute_outlier_score, synthesize_blended_neighbors
+from proxyml_core.neighbors import row_neighbors
 from proxyml_core.schema import FeatureSchema
 
 logger = logging.getLogger(__name__)
@@ -356,10 +356,7 @@ def _blend_locally(n: int, sample: list, schema_name: str, perturbation_scale: f
     features = schema.features
     try:
         instance = normalize_values(_strip_arrays(sample), features)
-        rows = synthesize_blended_neighbors(
-            instance=instance, features=features,
-            outlier_score=compute_outlier_score(instance, features), n=n, perturbation_scale=scale,
-        )
+        rows = row_neighbors(instance, features, n, scale)
     except (ValueError, TypeError) as e:
         return _LocalResponse(422, text=str(e))
     return _LocalResponse(200, {
@@ -686,15 +683,15 @@ def find_counterfactual(sample, target, n_neighbors: int = 10000, perturbation_s
     Args:
         sample (list): point around which neighbors will be found.
         target (Any): the desired prediction outcome, can be a string or number for classification or a target predicted value for regression.
-        n_neighbors (int): the number of neighbors to search, defaults to 10000.
-        perturbation_scale (float): controls the "wiggle" in the features around the provided sample. Defaults to 0.1.
+        n_neighbors, perturbation_scale: ignored. Counterfactuals are solved directly from
+            the model rather than searched for; accepted so that existing calls keep working.
         version (str): name of the surrogate model to run, defaults to "default."
         as_df (bool): if True, return the counterfactual as a dataframe. If False, returns JSON object.
     Returns:
         JSON counterfactual if as_df=False, pandas DataFrame if as_df=True, None if an error occurred.
     """
     def call(model, schema_warning):
-        found = model.counterfactuals([_strip_arrays(sample)], target, n_neighbors, perturbation_scale)[0]
+        found = model.counterfactuals([_strip_arrays(sample)], target)[0]
         return {
             # array slots are null; the counterfactual holds them fixed at the sample's value
             'counterfactual': _restore_arrays(found['counterfactual'], sample),
@@ -805,15 +802,15 @@ def find_counterfactuals(
     Args:
         samples (list): list of points around which neighbors will be found.
         target (Any): the desired prediction outcome, can be a string or number for classification or a target predicted value for regression.
-        n_neighbors (int): the number of neighbors to search, defaults to 10000.
-        perturbation_scale (float): controls the "wiggle" in the features around the provided sample. Defaults to 0.1.
+        n_neighbors, perturbation_scale: ignored. Counterfactuals are solved directly from
+            the model rather than searched for; accepted so that existing calls keep working.
         version (str): name of the surrogate model to run, defaults to "default."
         as_df (bool): if True, return the counterfactual as a dataframe. If False, returns JSON object.
     Returns:
         JSON counterfactuals if as_df=False, pandas DataFrame if as_df=True, None if an error occurred.
     """
     def call(model, schema_warning):
-        results = model.counterfactuals(_strip_rows(samples), target, n_neighbors, perturbation_scale)
+        results = model.counterfactuals(_strip_rows(samples), target)
         for item, original in zip(results, samples):
             item['counterfactual'] = _restore_arrays(item['counterfactual'], original)
         return {

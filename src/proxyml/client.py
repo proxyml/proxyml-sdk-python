@@ -801,6 +801,156 @@ def _checked_counterfactuals(samples: list, target: Any, version: str | None, mo
     return surrogate, schema_warning, results
 
 
+# ── fidelity on the caller's own rows ─────────────────────────────────────────
+
+_LOW_FIDELITY = 0.7   # the server's own threshold for its low_fidelity warning
+_FEW_ROWS = 30
+
+
+def _agreement(expected: list, predicted: list) -> dict[str, float]:
+    """Weighted F1 and accuracy, as the server computes them at training."""
+    y, p = pd.factorize(np.array(expected + predicted, dtype=object))[0].reshape(2, -1)
+    f1 = 0.0
+    for label in np.unique(y):
+        hits = np.sum((y == label) & (p == label))
+        f1 += np.sum(y == label) * 2 * hits / (np.sum(y == label) + np.sum(p == label))
+    return {"f1": float(f1 / len(y)), "accuracy": float(np.mean(y == p))}
+
+
+def _r2(expected: np.ndarray, predicted: np.ndarray) -> float | None:
+    """R², or None where it is undefined: a single row, or a model that always answers the same."""
+    if len(expected) < 2 or np.ptp(expected) == 0:
+        return None
+    total = np.sum((expected - expected.mean()) ** 2)
+    return float(1 - np.sum((expected - predicted) ** 2) / total)
+
+
+def _model_classes(predictions: list, classes: list) -> list[str]:
+    """The model's answers as the surrogate's class names; unknown answers keep their own."""
+    names: dict = {}
+    for value in set(predictions):
+        match = match_category(value, classes)
+        names[value] = f"{value} (unknown to the surrogate)" if match is None else str(match)
+    if not any(match_category(value, classes) is not None for value in names):
+        raise ValueError(
+            f"None of the model's answers ({sorted(map(str, names))[:5]}) is a class of this surrogate "
+            f"({classes}). Is this the model it was trained on?"
+        )
+    return [names[value] for value in predictions]
+
+
+def check_fidelity(
+        data: str | Path | pd.DataFrame,
+        model: Any,
+        version: str | None = None,
+        *,
+        target_col: str | None = None,
+    ) -> dict | None:
+    """
+    Measures how often a surrogate agrees with your model on your own rows.
+
+    The metrics reported at training come from synthetic rows. This runs both models
+    on real ones, on this machine; nothing about the rows is sent anywhere. It compares
+    the surrogate with your model, not with true outcomes. Prefer rows that resemble
+    those you will ask the surrogate about.
+
+    Args:
+        data (str | Path | DataFrame): your own rows (a CSV path or a DataFrame), in
+            the columns your model takes.
+        model: your model: an object with ``predict``, or a function. It receives a
+            DataFrame with the columns of ``data`` and returns one prediction per row.
+        version (str): name of the surrogate to check; omit for the latest.
+        target_col (str): a label column in ``data`` to leave out of the features.
+    Returns:
+        Dict with ``metrics`` (on your rows), ``reported_metrics`` (at training),
+        ``difference`` (the first minus the second), row counts and ``warnings``; or
+        None if the surrogate could not be loaded. Rows the surrogate cannot score,
+        such as those with missing values, are skipped and counted. Errors from
+        ``model`` itself are raised.
+    """
+    predict_fn = _predict_fn(model)
+    df = data if isinstance(data, pd.DataFrame) else pd.read_csv(data)
+    if target_col is not None:
+        df = df.drop(columns=[target_col])
+    loaded = _load_surrogate(version)
+    if loaded is None:
+        return None
+    surrogate, schema_warning = loaded
+    missing = [name for name in surrogate.feature_names if name not in df.columns]
+    if missing:
+        raise ValueError(f"The data lacks columns this surrogate was trained with: {missing}")
+
+    columns = [
+        [None] * len(df) if feature.type == "array" else df[feature.name].tolist()
+        for feature in surrogate.features
+    ]
+    rows, kept, reason = [], np.zeros(len(df), dtype=bool), None
+    for i, row in enumerate(zip(*columns)):
+        try:
+            normalize_values(list(row), surrogate.features)
+        except InputError as e:
+            reason = reason or str(e)
+            continue
+        kept[i] = True
+        rows.append(list(row))
+    n_skipped = len(df) - len(rows)
+    if not rows:
+        raise ValueError(f"No row can be scored by the surrogate. {reason or 'The data is empty.'}")
+
+    predictions = [_as_python(p) for p in np.asarray(predict_fn(df[kept].copy())).ravel().tolist()]
+    if len(predictions) != len(rows):
+        raise ValueError(f"The model returned {len(predictions)} predictions for {len(rows)} rows.")
+    answers, _ = surrogate.predict_rows(rows)
+
+    warnings = [schema_warning] if schema_warning else []
+    if n_skipped:
+        warnings.append(f"{n_skipped} of {len(df)} rows were skipped. The first: {reason.rstrip('.')}.")
+    if len(rows) < _FEW_ROWS:
+        warnings.append(f"Only {len(rows)} rows were scored, so these metrics are rough.")
+    result = {"model_version": surrogate.model_version, "task": surrogate.task}
+    if surrogate.task == "regression":
+        expected = np.asarray(predictions, dtype=float)
+        if not np.isfinite(expected).all():
+            raise ValueError("The model returned missing or infinite predictions.")
+        metrics = {"r2": _r2(expected, np.asarray(answers, dtype=float))}
+        headline = metrics["r2"]
+        if headline is None:
+            warnings.append("R² is undefined: it needs at least two rows and a model whose answers vary.")
+    else:
+        expected = _model_classes(predictions, list(surrogate.classes_))
+        metrics = _agreement(expected, [str(a) for a in answers])
+        headline = metrics["f1"]
+        counts = pd.Series(expected).value_counts()
+        result["majority_share"] = float(counts.iloc[0] / len(expected))
+        unknown = sorted(set(expected) - {str(c) for c in surrogate.classes_})
+        if unknown:
+            warnings.append(f"Counted as disagreement, your model answered: {', '.join(unknown)}.")
+        if len(counts) == 1:
+            warnings.append(f"Your model answered {counts.index[0]!r} for every row, so this says little.")
+        elif metrics["accuracy"] <= result["majority_share"]:
+            warnings.append(
+                f"The surrogate agrees with your model on {metrics['accuracy']:.0%} of rows, no better than "
+                f"always answering {counts.index[0]!r} ({result['majority_share']:.0%})."
+            )
+    if headline is not None and headline < _LOW_FIDELITY:
+        warnings.append(
+            f"Fidelity on your rows is low ({'R²' if surrogate.task == 'regression' else 'F1'}={headline:.2f}). "
+            "Explanations and counterfactuals may not reflect your model."
+        )
+    for warning in warnings:
+        logger.warning("Fidelity check: %s", warning)
+    reported = surrogate.export.metrics
+    result.update(
+        metrics=metrics,
+        reported_metrics=reported,
+        difference={k: v - reported[k] for k, v in metrics.items() if v is not None and k in (reported or {})},
+        n_rows=len(rows),
+        n_skipped=n_skipped,
+        warnings=warnings,
+    )
+    return result
+
+
 def predict(sample: list, version: str | None = None) -> Any:
     """
     Calls a surrogate model to make a single prediction.

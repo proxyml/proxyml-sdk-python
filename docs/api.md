@@ -175,6 +175,40 @@ version = result["version"]
 
 ---
 
+### `check_fidelity(data, model, version=None, *, target_col=None)`
+
+Measure how well a surrogate agrees with your model on your own rows. The metrics reported at training are computed on synthetic rows, so they can be better or worse than what you get on real ones. Both models run on your machine: no row is uploaded, and the call does not use your quota.
+
+This compares the surrogate with your **model**, not with true outcomes. Use rows that resemble those you will ask the surrogate about.
+
+**Parameters**
+
+| Name | Type | Description |
+|---|---|---|
+| `data` | `str \| Path \| pd.DataFrame` | Your own rows, in the columns your model takes. They must include every column of the surrogate's schema. |
+| `model` | object with `predict`, or callable | Receives a DataFrame with the columns of `data`; returns one prediction per row. |
+| `version` | `str \| None` | Surrogate version UUID. `None` uses the latest version. |
+| `target_col` | `str \| None` | A label column in `data` to leave out of the features. |
+
+**Returns** `dict | None` — `None` if the surrogate could not be loaded, otherwise a dict with keys:
+- `metrics` — agreement on your rows: `{"f1": ..., "accuracy": ...}` or `{"r2": ...}`, computed as at training. `r2` is `None` if your model gives every row the same answer.
+- `reported_metrics` — the same metrics from training, on synthetic rows (may be `None`).
+- `difference` — `metrics` minus `reported_metrics`. Real rows also differ from synthetic ones in spread and class balance, so part of a difference can come from that.
+- `majority_share` — classification only: the share of rows given your model's most common answer. An accuracy at or below this is no better than always giving that answer.
+- `n_rows`, `n_skipped` — rows scored, and rows skipped because the surrogate cannot score them (missing values, for example).
+- `warnings` — list of strings, also logged. Includes low fidelity (below 0.7).
+- `model_version`, `task`.
+
+Raises `ValueError` if columns are missing, no row can be scored, or none of the model's answers is a class of the surrogate. Errors from your model are raised as they are.
+
+```python
+check = proxyml.check_fidelity("data.csv", my_model, target_col="approved")
+print(check["metrics"])           # {"f1": 0.81, "accuracy": 0.82}
+print(check["reported_metrics"])  # {"f1": 0.88, "accuracy": 0.88}
+```
+
+---
+
 ### `export_surrogate(version)`
 
 Export a trained surrogate — coefficients, intercept, scalers, and per-feature metadata needed to reconstruct its predictions without the SDK or API.

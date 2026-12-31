@@ -87,6 +87,18 @@ print(result)  # version UUID, metrics, etc.
 version = result["version"]
 ```
 
+The metrics in `result` come from synthetic rows. To see how well the surrogate agrees with your model on your own rows, run both on your machine:
+
+```python
+from proxyml import check_fidelity
+
+# the model receives a DataFrame with the columns of df
+check = check_fidelity(df, lambda frame: my_model.predict(frame.values.tolist()), version=version)
+print(check["metrics"], check["reported_metrics"])
+```
+
+If the first is much lower, review the schema's types and ranges, or train on more synthetic rows, before relying on explanations or counterfactuals.
+
 ## Step 4 — Find a Counterfactual
 
 Given a sample and a desired outcome, find the minimal feature changes needed:

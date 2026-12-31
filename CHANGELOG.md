@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `check_fidelity(data, model)` measures how well a surrogate agrees with your model on your own rows, next to the
+  metrics reported at training, which come from synthetic rows. It runs on your machine and does not use your quota.
+
 ## [0.18.0] - 2026-12-31
 
 ### Changed

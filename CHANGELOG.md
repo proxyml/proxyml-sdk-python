@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-31
+
 ### Fixed
 - `get_schema` refuses columns without any values and columns with infinite values, naming all of them. They used to
   fail later, at upload, with an unrelated message. `get_schema_like` leaves out every empty column, as documented, and

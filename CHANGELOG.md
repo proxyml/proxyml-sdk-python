@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Requires proxyml-core 0.6.0.
+
+### Fixed
+- `get_schema` no longer treats every small integer column as a count. Ratings and 0/1 flags become ordinal with their
+  real frequencies; years and scores become continuous. As counts they were synthesized with the wrong spread and range,
+  and counterfactuals favoured them because large moves looked small. Regenerate the schema and retrain to benefit.
+- Predictions, explanations and counterfactuals refuse NaN, infinite values and negative counts (logged, returns
+  `None`) instead of answering with the first class.
+
 ## [0.17.0] - 2026-12-28
 
 ### Added

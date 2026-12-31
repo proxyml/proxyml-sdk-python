@@ -175,3 +175,22 @@ def test_drift_summary_override_allows_new_raw_values():
     baseline = get_schema(pd.DataFrame({"city": ["a", "b"] * 20}))
     recent = pd.DataFrame({"city": [f"town{i}" for i in range(30)]})
     assert get_schema_like(recent, baseline, allow_high_cardinality=["city"]).features
+
+
+def test_narrow_integers_keep_their_range_and_spread():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({
+        "year": rng.integers(1990, 2021, 2000), "score": rng.normal(700, 30, 2000).round().astype(int),
+        "rating": rng.integers(1, 5, 2000), "flag": (rng.random(2000) < 0.1).astype(int),
+        "visits": rng.poisson(3, 2000),
+    })
+    schema = get_schema(df)
+    assert {f.name: f.type for f in schema.features} == {
+        "year": "continuous", "score": "continuous", "rating": "categorical_ordinal",
+        "flag": "categorical_ordinal", "visits": "count",
+    }
+    np.random.seed(0)
+    for f in schema.features:
+        drawn = f.sample(5000).astype(float)
+        assert drawn.min() >= df[f.name].min() and drawn.max() <= df[f.name].max()
+        assert drawn.std() == pytest.approx(df[f.name].std(), rel=0.15)

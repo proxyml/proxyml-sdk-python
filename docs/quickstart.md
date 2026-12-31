@@ -27,9 +27,9 @@ schema = get_schema(df, immutable_cols=["age", "gender"])
 
 # Review and adjust before uploading — get_schema() returns a FeatureSchema;
 # schema.features is a list of typed Feature objects (ContinuousFeature,
-# CategoricalFeature, CountFeature, ...). Small non-negative integers
-# become CountFeature, wider ones ContinuousFeature — swap in a CategoricalOrdinalFeature/NumericOrdinalFeature
-# for ordered categories like ratings or class labels.
+# CategoricalFeature, CountFeature, ...). Integers become
+# CountFeature, CategoricalOrdinalFeature (ratings, 0/1 flags) or ContinuousFeature (years,
+# scores, amounts) depending on their range and spread.
 print(schema)
 
 # Upload to ProxyML
@@ -41,12 +41,13 @@ The schema is auto-generated from column dtypes:
 | dtype | Feature type | Notes |
 |---|---|---|
 | `float` | `ContinuousFeature` | mean, std, min, max |
-| `int`, small and non-negative | `CountFeature` | Poisson lambda, max |
+| `int`, looks like a count | `CountFeature` | Poisson lambda, max |
+| `int`, 0/1 flag or short run like 1–5 | `CategoricalOrdinalFeature` | value frequencies |
 | `int`, otherwise | `ContinuousFeature` | mean, std, min, max |
 | `bool` | `CategoricalFeature` | true/false frequencies |
 | `object` | `CategoricalFeature` | category frequencies |
 
-Construct a `CategoricalOrdinalFeature`/`NumericOrdinalFeature` manually for ordered integers (ratings, labels).
+Construct a `CategoricalOrdinalFeature`/`NumericOrdinalFeature` manually for other ordered categories.
 
 ## Step 2 — Synthesize Training Data
 

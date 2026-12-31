@@ -84,3 +84,23 @@ def test_a_model_is_downloaded_once():
         client.predict(ROW)
         client.predict(ROW, version="v1")
     assert calls == ["v1"]
+
+
+def test_values_that_cannot_be_scored_are_refused(monkeypatch):
+    from proxyml import client as c
+    from proxyml_core.export import FeatureExportEntry, SurrogateExport
+    from proxyml_core.inference import LocalSurrogate
+    from proxyml_core.schema import CountFeature
+
+    export = SurrogateExport(
+        task="classification", classes=["approve", "decline"], version="v", intercept=0.0,
+        features=[FeatureExportEntry(name="late", type="count", scaler_mean=0.0, scaler_scale=1.0, coefficient=1.0)],
+        schema_definition=[CountFeature(name="late", lambda_=2).to_dict()],
+    )
+    monkeypatch.setattr(c, "_load_surrogate", lambda version: (LocalSurrogate(export), None))
+    assert c.predict([2])["prediction"] == "decline"
+    for bad in (float("nan"), -3):
+        assert c.predict([bad]) is None
+        assert c.predict_batch([[2], [bad]]) is None
+        assert c.explain_local([bad]) is None
+        assert c.find_counterfactual([bad], "approve") is None

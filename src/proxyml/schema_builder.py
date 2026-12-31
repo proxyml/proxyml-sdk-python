@@ -13,6 +13,7 @@ from proxyml_core.schema import (
     Feature,
     FeatureSchema,
     NumericOrdinalFeature,
+    integer_kind,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,15 +59,19 @@ def _categorical_feature(
     return CategoricalFeature(name=name or s.name, immutable=immutable, valid_categories=counts.to_dict())
 
 
-def _fits_count(nums: pd.Series) -> bool:
-    """Whether integers look like counts, which are synthesized as Poisson (spread = sqrt of mean).
-
-    Wide or negative integers (amounts, durations) would be synthesized far too
-    narrow or not at all, so they are treated as continuous.
-    """
-    if (nums < 0).any():
-        return False
-    return len(nums) < 2 or nums.var() <= 2 * nums.mean()
+def _integer_feature(s: pd.Series, immutable: bool = False) -> Feature:
+    """Counts, ratings and flags, or anything else (years, scores, amounts)."""
+    nums = s.dropna()
+    kind = integer_kind(nums.to_numpy(dtype=float))
+    if kind == "count":
+        return _count_feature(s, immutable=immutable)
+    if kind == "continuous":
+        return _continuous_feature(s.astype(float), immutable=immutable)
+    freq = nums.astype(int).value_counts(normalize=True).sort_index()
+    return CategoricalOrdinalFeature(
+        name=s.name, immutable=immutable,
+        categories=[int(v) for v in freq.index], probabilities=[float(p) for p in freq],
+    )
 
 
 def _count_feature(s: pd.Series, name: str | None = None, immutable: bool = False) -> CountFeature:
@@ -151,9 +156,9 @@ def get_schema(
     Returns:
         FeatureSchema. Columns of equal-length numeric vectors (lists, tuples or arrays,
         e.g. embeddings) become immutable ArrayFeatures holding only a summary; they need
-        at least 50 rows. Review and adjust as needed — small non-negative integers become count, wide or negative ones continuous
-        type; consider categorical_ordinal for ordered categories like ratings or
-        class labels.
+        at least 50 rows. Integers that look like counts become count, short
+        runs of small numbers (ratings, 0/1 flags) categorical_ordinal, and the rest (years,
+        scores, amounts) continuous. Review and adjust as needed.
     """
     if immutable_cols:
         unknown = set(immutable_cols) - set(df.columns)
@@ -171,8 +176,7 @@ def get_schema(
         elif df[col].dtype == bool:
             feature = _categorical_feature(df[col], immutable=immutable)
         elif is_integer_dtype(df[col]):
-            build = _count_feature if _fits_count(df[col].dropna()) else _continuous_feature
-            feature = build(df[col].astype(float) if build is _continuous_feature else df[col], immutable=immutable)
+            feature = _integer_feature(df[col], immutable=immutable)
         else:
             feature = _categorical_feature(df[col], immutable=immutable, allow_high_cardinality=col in (allow_high_cardinality or []))
         features.append(feature)

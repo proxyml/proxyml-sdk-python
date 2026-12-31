@@ -194,3 +194,23 @@ def test_narrow_integers_keep_their_range_and_spread():
         drawn = f.sample(5000).astype(float)
         assert drawn.min() >= df[f.name].min() and drawn.max() <= df[f.name].max()
         assert drawn.std() == pytest.approx(df[f.name].std(), rel=0.15)
+
+
+def test_unusable_columns_are_all_named():
+    df = pd.DataFrame({
+        "ok": [1.0, None, 3.0], "gone": [np.nan] * 3, "none": [None] * 3,
+        "ratio": [1.0, np.inf, 2.0], "nullable": pd.array([1.5, None, -np.inf], dtype="Float64"),
+    })
+    with pytest.raises(ValueError, match=r"without any values: gone, none\..*infinite.*in: ratio, nullable\."):
+        get_schema(df)
+    assert [f.name for f in get_schema(df[["ok"]]).features] == ["ok"]
+    with pytest.raises(ValueError, match="no rows"):
+        get_schema(df[["ok"]].iloc[:0])
+
+
+def test_get_schema_like_skips_empty_and_refuses_infinite_columns():
+    base = get_schema(pd.DataFrame({"x": [1.0, 2.5, 3.0]}))
+    recent = pd.DataFrame({"x": [1.0, 2.0], "new_empty": [np.nan, np.nan]})
+    assert [f.name for f in get_schema_like(recent, base).features] == ["x"]
+    with pytest.raises(ValueError, match="infinite.*x"):
+        get_schema_like(pd.DataFrame({"x": [1.0, np.inf]}), base)

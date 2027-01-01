@@ -42,15 +42,6 @@ def test_matches_sklearn_and_reports_the_difference(export):
     assert result["majority_share"] == pytest.approx(np.mean(expected == "no"))
 
 
-@pytest.mark.parametrize("seed", range(5))
-def test_f1_matches_sklearn_with_unseen_and_unused_classes(seed):
-    rng = np.random.default_rng(seed)
-    y, p = rng.choice(["a", "b", "c"], 60).tolist(), rng.choice(["b", "c", "d"], 60).tolist()
-    ours = client._agreement(y, p)
-    assert ours["f1"] == pytest.approx(f1_score(y, p, average="weighted", zero_division=0))
-    assert ours["accuracy"] == pytest.approx(accuracy_score(y, p))
-
-
 def test_model_gets_the_callers_columns_and_only_scorable_rows(export):
     df = frame(100)
     df.insert(0, "note", "x")

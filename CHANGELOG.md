@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-01
+
 ### Added
 - `check_fidelity` counts rows holding a category the surrogate was not trained with (`unseen_categories`) and warns.
 

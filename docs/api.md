@@ -652,6 +652,7 @@ Per-feature contribution breakdown for a single instance.
 - `intercept` — model intercept (`sum(contributions) + intercept ≈ raw decision function`).
 - `probabilities` — class probabilities for classification; `None` for regression.
 - `per_class_contributions` — per-class breakdown for multiclass; `None` otherwise.
+- `direction` — what the sign of a contribution means, naming the classes. In a two-class model a positive contribution points at the same class in every row, whichever one is predicted: with `approve` and `decline`, `+5` pushes towards `decline` even in a row predicted `approve`.
 
 ---
 
@@ -668,12 +669,13 @@ Per-feature contribution breakdown for multiple instances in one API call.
 
 **Returns** `dict | None` — Dict with keys:
 - `results` — list of per-instance dicts, each with the same structure as `explain_local` (minus `model_version` and `task`).
-- `model_version`, `task`, `schema_warning`.
+- `model_version`, `task`, `schema_warning`, `direction`.
 
 Returns `None` on failure.
 
 ```python
 results = explain_local_batch(instances=df.values.tolist())
+print(results["direction"])  # what + and - mean
 for item in results["results"]:
     top = item["feature_contributions"][0]
     print(f"prediction={item['prediction']}  top feature={top['feature']} ({top['contribution']:+.3f})")
@@ -696,6 +698,8 @@ Return feature importances (linear coefficients) for a trained surrogate.
 **Returns** `dict | None` — Dict with keys:
 - `feature_importances`: list of `{feature, coefficient, abs_coefficient}` dicts, sorted by `abs_coefficient` descending.
 - `per_class_importances`: for multiclass classification, a list of `{class_label, importances}` dicts; `None` otherwise.
+- `direction`: what the sign of a coefficient means, naming the classes.
+- `unsigned_features`: features whose number is a size only. Categories have no single direction, and neither do multiclass averages.
 - `model_version`, `task`, `note`.
 
 Coefficients are in the scaled feature space — magnitudes are comparable across features but are not in original units.
@@ -722,6 +726,7 @@ Return a combined report of feature importances, fidelity metrics, and model met
 - `mlflow_run_id` — MLflow run ID for this training run, for correlation with the MLflow UI (may be `None` for models trained before this field was added).
 - `feature_importances` — Same structure as `get_feature_importances`.
 - `per_class_importances` — Per-class breakdown for multiclass; `None` otherwise.
+- `direction`, `unsigned_features` — As in `get_feature_importances`.
 - `note` — Explanation of coefficient scaling.
 
 ```python
@@ -751,6 +756,7 @@ Both surrogates must have the same task type (both classification or both regres
 - `metric_diff` — Dict mapping metric name → `{a, b, delta}` (e.g. `{"r2": {"a": 0.87, "b": 0.92, "delta": 0.05}}`).
 - `coefficient_diff` — List of `{feature, a, b, delta}` dicts for shared features, sorted by `abs(delta)` descending.
 - `per_class_coefficient_diff` — For multiclass models, a list of `{class_label, coefficient_diff}` dicts showing per-class shifts; `None` for binary or regression.
+- `direction` — What the sign of a coefficient means, or a warning if the two versions have different classes.
 - `features_added` — Features present in `version_b` but not `version_a`.
 - `features_removed` — Features present in `version_a` but not `version_b`.
 

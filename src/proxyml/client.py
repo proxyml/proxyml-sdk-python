@@ -1336,7 +1336,8 @@ def explain_local_batch(instances: list[list], version: str | None = None) -> di
         version (str): surrogate version UUID. None uses the latest version.
     Returns:
         Dict with ``results`` (one contribution entry per instance), ``model_version``,
-        ``task``, and ``schema_warning``, or None on failure.
+        ``task``, ``schema_warning`` and ``direction`` (what the sign of a contribution
+        means, naming the classes), or None on failure.
     """
     def call(model, schema_warning):
         return {
@@ -1346,6 +1347,7 @@ def explain_local_batch(instances: list[list], version: str | None = None) -> di
             'schema_warning': schema_warning,
             'usage': None,
             'note': CONTRIBUTION_NOTE,
+            'direction': model.contribution_direction,
         }
 
     return _run_locally("Batch local explanation", version, call)
@@ -1357,6 +1359,8 @@ def explain_local(instance: list, version: str | None = None) -> dict | None:
     Returns a dict with ``prediction``, ``feature_contributions`` (sorted by
     abs_contribution descending), ``intercept``, optional ``probabilities``
     (classification), and optional ``per_class_contributions`` (multiclass).
+    ``direction`` says what the sign of a contribution means: in a two-class model it
+    points at a fixed class, whichever one is predicted.
     """
     def call(model, schema_warning):
         return {
@@ -1366,6 +1370,7 @@ def explain_local(instance: list, version: str | None = None) -> dict | None:
             'schema_warning': schema_warning,
             'usage': None,
             'note': CONTRIBUTION_NOTE,
+            'direction': model.contribution_direction,
         }
 
     return _run_locally("Local explanation", version, call)

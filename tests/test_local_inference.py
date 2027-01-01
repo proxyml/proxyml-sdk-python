@@ -47,7 +47,10 @@ def test_predict_and_explain_run_locally():
     assert client.predict_batch([ROW, [90000.0, "a"]])["predictions"] == ["no", "yes"]
     explained = client.explain_local(ROW)
     assert explained["feature_contributions"][0]["feature"] == "income"
-    assert len(client.explain_local_batch([ROW])["results"]) == 1
+    batch = client.explain_local_batch([ROW])
+    assert len(batch["results"]) == 1
+    # predicted "no", yet a positive contribution still points at "yes"
+    assert explained["prediction"] == "no" and 'push towards "yes"' in explained["direction"] == batch["direction"]
 
 
 def test_counterfactuals_run_locally():

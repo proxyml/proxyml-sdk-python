@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `explain_local` and `explain_local_batch` return `direction`, which says what the sign of a contribution means and
+  names the classes. In a two-class model a positive one points at the same class whichever is predicted.
+  `get_feature_importances`, `get_model_summary` and `diff_models` pass on the server's.
+
 ## [0.19.1] - 2026-12-31
 
 ### Fixed

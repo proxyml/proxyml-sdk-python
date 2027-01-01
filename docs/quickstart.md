@@ -183,6 +183,7 @@ from proxyml import explain_local_batch
 instances = df.iloc[:10].values.tolist()
 result = explain_local_batch(instances=instances)
 
+print(result["direction"])  # what + and - mean for this model
 for item in result["results"]:
     top = item["feature_contributions"][0]
     print(f"prediction={item['prediction']}  top feature={top['feature']} ({top['contribution']:+.3f})")

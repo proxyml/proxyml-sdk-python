@@ -197,6 +197,7 @@ This compares the surrogate with your **model**, not with true outcomes. Use row
 - `difference` — `metrics` minus `reported_metrics`. Real rows also differ from synthetic ones in spread and class balance, so part of a difference can come from that.
 - `majority_share` — classification only: the share of rows given your model's most common answer. An accuracy at or below this is no better than always giving that answer.
 - `n_rows`, `n_skipped` — rows scored, and rows skipped because the surrogate cannot score them (missing values, for example).
+- `unseen_categories` — per categorical column, how many scored rows hold a value the surrogate was not trained with. It treats those as unknown.
 - `warnings` — list of strings, also logged. Includes low fidelity (below 0.7).
 - `model_version`, `task`.
 

@@ -149,3 +149,13 @@ def test_array_columns_reach_the_model_but_not_the_surrogate(export, monkeypatch
     seen = []
     result = proxyml.check_fidelity(df, lambda f: seen.append(f) or model()(f))
     assert result["n_rows"] == 50 and isinstance(seen[0]["emb"].iloc[0], np.ndarray)
+
+
+def test_counts_categories_the_surrogate_has_not_seen(export):
+    df = frame()
+    assert proxyml.check_fidelity(df, model())["unseen_categories"] == {}
+    df.loc[:4, "city"] = ["west", "west", "B", "east", "west"]  # "B" is the known "b"
+    result = proxyml.check_fidelity(df, model())
+    assert result["unseen_categories"] == {"city": 4}
+    assert "4 of 200 scored rows have a value of 'city'" in result["warnings"][0]
+    assert "'west', 'east'" in result["warnings"][0]

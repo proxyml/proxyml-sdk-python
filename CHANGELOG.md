@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1] - 2027-01-01
+
 ### Changed
 - `check_fidelity` uses the comparison now in `proxyml-core` (0.8.0 or later). Its results are the same.
 
